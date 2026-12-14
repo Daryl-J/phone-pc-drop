@@ -16,6 +16,10 @@ const MIGRATION_SQL = [
     resolve(import.meta.dirname, "../migrations/0002_pairing.sql"),
     "utf8",
   ),
+  readFileSync(
+    resolve(import.meta.dirname, "../migrations/0003_direction.sql"),
+    "utf8",
+  ),
 ].join("\n");
 
 const TEST_TOKEN = "test-drop-secret-token";
@@ -888,3 +892,224 @@ test("one-time 90s pairing API: /api/pair/create requires auth; /api/pair/claim 
   assert.equal(unconfiguredClaim.status, 503);
 });
 
+
+// ---------- v1.1.0: direction + download tickets ----------
+
+const JSON_POST = { "content-type": "application/json" };
+
+async function createChunkedItem(h, { direction, kind = "file", mimeType, filename, chunks }) {
+  const totalBytes = chunks.reduce((n, c) => n + c.length, 0);
+  const res = await h.api("/api/items", {
+    method: "POST",
+    headers: JSON_POST,
+    body: JSON.stringify({
+      mode: "chunked",
+      kind,
+      direction,
+      filename,
+      mimeType,
+      totalBytes,
+      chunkSize: chunks[0].length,
+    }),
+  });
+  assert.equal(res.status, 201);
+  const { item } = await res.json();
+  for (let i = 0; i < chunks.length; i += 1) {
+    const put = await h.api(`/api/items/${item.id}/chunks/${i}`, {
+      method: "PUT",
+      body: chunks[i],
+    });
+    assert.equal(put.status, 200);
+  }
+  const done = await h.api(`/api/items/${item.id}/complete`, { method: "POST" });
+  assert.equal(done.status, 200);
+  return item;
+}
+
+async function getTicket(h, id) {
+  const res = await h.api(`/api/items/${id}/download-ticket`, { method: "POST" });
+  assert.equal(res.status, 200);
+  return await res.json();
+}
+
+test("direction: queue/recent isolate by direction, default stays phone_to_pc, invalid -> 400", async () => {
+  const h = createHarness();
+  const post = (body) =>
+    h.api("/api/items", { method: "POST", headers: JSON_POST, body: JSON.stringify(body) });
+
+  const legacy = await (await post({ text: "hello legacy" })).json();
+  assert.equal(legacy.item.direction, "phone_to_pc");
+  const out = await (await post({ text: "to phone", direction: "pc_to_phone" })).json();
+  assert.equal(out.item.direction, "pc_to_phone");
+
+  assert.equal((await post({ text: "x", direction: "sideways" })).status, 400);
+
+  const defQueue = await (await h.api("/api/queue")).json();
+  assert.deepEqual(defQueue.items.map((i) => i.id), [legacy.item.id]);
+  const p2pQueue = await (await h.api("/api/queue?direction=phone_to_pc")).json();
+  assert.deepEqual(p2pQueue.items.map((i) => i.id), [legacy.item.id]);
+  const phoneQueue = await (await h.api("/api/queue?direction=pc_to_phone")).json();
+  assert.deepEqual(phoneQueue.items.map((i) => i.id), [out.item.id]);
+  assert.equal((await h.api("/api/queue?direction=bad")).status, 400);
+
+  const recentDef = await (await h.api("/api/recent")).json();
+  assert.deepEqual(recentDef.items.map((i) => i.id), [legacy.item.id]);
+  const recentOut = await (await h.api("/api/recent?direction=pc_to_phone")).json();
+  assert.deepEqual(recentOut.items.map((i) => i.id), [out.item.id]);
+  const recentAll = await (await h.api("/api/recent?direction=all")).json();
+  assert.equal(recentAll.items.length, 2);
+  assert.equal((await h.api("/api/recent?direction=bad")).status, 400);
+});
+
+test("kind file: multipart pc_to_phone pdf and chunked file; invalid multipart direction -> 400", async () => {
+  const h = createHarness();
+  const form = new FormData();
+  form.set("direction", "pc_to_phone");
+  form.set("file", new File([new Uint8Array([1, 2, 3])], "a.pdf", { type: "application/pdf" }));
+  const res = await h.api("/api/items", { method: "POST", body: form });
+  assert.equal(res.status, 201);
+  const { item } = await res.json();
+  assert.equal(item.kind, "file");
+  assert.equal(item.direction, "pc_to_phone");
+
+  const form2 = new FormData();
+  form2.set("kind", "file");
+  form2.set("file", new File([new Uint8Array([9])], "b.zip", { type: "application/zip" }));
+  const res2 = await h.api("/api/items", { method: "POST", body: form2 });
+  assert.equal((await res2.json()).item.kind, "file");
+
+  const form3 = new FormData();
+  form3.set("direction", "nope");
+  form3.set("file", new File([new Uint8Array([9])], "c.zip", { type: "application/zip" }));
+  assert.equal((await h.api("/api/items", { method: "POST", body: form3 })).status, 400);
+
+  const chunked = await createChunkedItem(h, {
+    direction: "pc_to_phone",
+    mimeType: "application/zip",
+    filename: "z.zip",
+    chunks: [new Uint8Array(4).fill(1), new Uint8Array(2).fill(2)],
+  });
+  assert.equal(chunked.kind, "file");
+  assert.equal(chunked.direction, "pc_to_phone");
+});
+
+test("download-ticket + 3-chunk pc_to_phone download without Bearer streams exact bytes and headers", async () => {
+  const h = createHarness();
+  const chunks = [
+    new Uint8Array(8).fill(7),
+    new Uint8Array(8).fill(8),
+    new Uint8Array(5).fill(9),
+  ];
+  const item = await createChunkedItem(h, {
+    direction: "pc_to_phone",
+    mimeType: "application/pdf",
+    filename: "报告 v1.pdf",
+    chunks,
+  });
+
+  const t = await getTicket(h, item.id);
+  assert.equal(t.ok, true);
+  assert.equal(t.expiresAt, 1_700_000_000_000 + 60_000);
+  assert.match(t.ticket, /^\d+\.[a-f0-9]{64}$/);
+  assert.equal(t.downloadPath, `/api/items/${item.id}/download?dt=${t.ticket}`);
+  assert.equal(t.inlinePath, `${t.downloadPath}&inline=1`);
+
+  const res = await h.api(t.downloadPath, {}, null);
+  assert.equal(res.status, 200);
+  const got = new Uint8Array(await res.arrayBuffer());
+  assert.deepEqual([...got], chunks.flatMap((c) => [...c]));
+  assert.equal(res.headers.get("content-length"), "21");
+  assert.equal(res.headers.get("content-type"), "application/pdf");
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  const cd = res.headers.get("content-disposition");
+  assert.match(cd, /^attachment;/);
+  assert.match(cd, /filename\*=UTF-8''%E6%8A%A5%E5%91%8A%20v1\.pdf/);
+
+  const inline = await h.api(t.inlinePath, {}, null);
+  assert.match(inline.headers.get("content-disposition"), /^inline;/);
+  await inline.arrayBuffer();
+
+  // Bearer still works without dt
+  const bearer = await h.api(`/api/items/${item.id}/download`);
+  assert.equal(bearer.status, 200);
+  await bearer.arrayBuffer();
+
+  // ticket for unknown item
+  const missing = await h.api("/api/items/nope/download-ticket", { method: "POST" });
+  assert.equal(missing.status, 404);
+  // ticket requires Bearer
+  const noAuth = await h.api(`/api/items/${item.id}/download-ticket`, { method: "POST" }, null);
+  assert.equal(noAuth.status, 401);
+});
+
+test("download rejects missing, expired, tampered and cross-item tickets with 401", async () => {
+  const h = createHarness();
+  const a = await createChunkedItem(h, {
+    direction: "pc_to_phone",
+    mimeType: "application/zip",
+    filename: "a.zip",
+    chunks: [new Uint8Array(3).fill(1)],
+  });
+  const b = await createChunkedItem(h, {
+    direction: "pc_to_phone",
+    mimeType: "application/zip",
+    filename: "b.zip",
+    chunks: [new Uint8Array(3).fill(2)],
+  });
+  const t = await getTicket(h, a.id);
+
+  assert.equal((await h.api(`/api/items/${a.id}/download`, {}, null)).status, 401);
+
+  const tampered = t.ticket.slice(0, -1) + (t.ticket.endsWith("0") ? "1" : "0");
+  assert.equal((await h.api(`/api/items/${a.id}/download?dt=${tampered}`, {}, null)).status, 401);
+
+  assert.equal((await h.api(`/api/items/${b.id}/download?dt=${t.ticket}`, {}, null)).status, 401);
+
+  h.advanceMs(60_001);
+  assert.equal((await h.api(`/api/items/${a.id}/download?dt=${t.ticket}`, {}, null)).status, 401);
+});
+
+test("download serves svg/html with inline=1 as attachment octet-stream", async () => {
+  const h = createHarness();
+  for (const [mime, name] of [
+    ["image/svg+xml", "x.svg"],
+    ["text/html", "x.html"],
+  ]) {
+    const item = await createChunkedItem(h, {
+      direction: "pc_to_phone",
+      mimeType: mime,
+      filename: name,
+      chunks: [new TextEncoder().encode("<script>1</script>")],
+    });
+    const t = await getTicket(h, item.id);
+    const res = await h.api(t.inlinePath, {}, null);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/octet-stream");
+    assert.match(res.headers.get("content-disposition"), /^attachment;/);
+    await res.arrayBuffer();
+  }
+});
+
+test("ack on pc_to_phone clears KV chunks and usedBytes returns to 0; download then 404", async () => {
+  const h = createHarness();
+  const item = await createChunkedItem(h, {
+    direction: "pc_to_phone",
+    mimeType: "application/zip",
+    filename: "a.zip",
+    chunks: [new Uint8Array(6).fill(1), new Uint8Array(6).fill(2)],
+  });
+  const before = await (await h.api("/api/health")).json();
+  assert.equal(before.usedBytes, 12);
+  const t = await getTicket(h, item.id);
+
+  const ack = await h.api(`/api/items/${item.id}/ack`, { method: "POST" });
+  assert.equal(ack.status, 200);
+  assert.equal([...h.kv.store.keys()].filter((k) => k.startsWith("chunk:")).length, 0);
+  const after = await (await h.api("/api/health")).json();
+  assert.equal(after.usedBytes, 0);
+
+  assert.equal((await h.api(t.downloadPath, {}, null)).status, 404);
+  const again = await h.api(`/api/items/${item.id}/download-ticket`, { method: "POST" });
+  assert.equal(again.status, 409);
+});

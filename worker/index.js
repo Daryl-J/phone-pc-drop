@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 
-import { requireAuth } from "./auth.js";
+import { requireAuth, safeTokenEquals } from "./auth.js";
 import {
   claimPairCode,
   cleanupExpired,
@@ -47,6 +47,145 @@ const COMPLETE_ROUTE_RE = /^\/api\/items\/([^/]+)\/complete$/;
 const COVER_ROUTE_RE = /^\/api\/items\/([^/]+)\/cover$/;
 const ACK_ROUTE_RE = /^\/api\/items\/([^/]+)\/ack$/;
 const ITEM_ROUTE_RE = /^\/api\/items\/([^/]+)$/;
+const TICKET_ROUTE_RE = /^\/api\/items\/([^/]+)\/download-ticket$/;
+const DOWNLOAD_ROUTE_RE = /^\/api\/items\/([^/]+)\/download$/;
+
+const DIRECTIONS = ["phone_to_pc", "pc_to_phone"];
+const DEFAULT_DIRECTION = "phone_to_pc";
+const TICKET_TTL_MS = 60_000;
+const INLINE_SAFE_MIME_RE =
+  /^(image\/(png|jpeg|gif|webp|heic|heif)|video\/[^\s;]+|audio\/[^\s;]+|application\/pdf)$/;
+const UNSAFE_MIME_RE =
+  /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|[^\s;]+\+xml|text\/javascript|application\/javascript|application\/x-javascript|text\/ecmascript|application\/ecmascript)$/;
+
+/** Returns the direction string, the default when omitted, or null when invalid. */
+function normalizeDirection(raw) {
+  if (raw === undefined || raw === null || raw === "") {
+    return DEFAULT_DIRECTION;
+  }
+  if (typeof raw === "string" && DIRECTIONS.includes(raw.trim())) {
+    return raw.trim();
+  }
+  return null;
+}
+
+const INVALID_DIRECTION_RESPONSE = () =>
+  jsonResponse(
+    { error: "direction must be 'phone_to_pc' or 'pc_to_phone'" },
+    400,
+  );
+
+async function hmacHex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(message),
+  );
+  return Array.from(new Uint8Array(sig), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+async function verifyTicket(ticket, itemId, secret, now) {
+  if (typeof ticket !== "string") {
+    return false;
+  }
+  const match = ticket.match(/^(\d{1,16})\.([a-f0-9]{64})$/);
+  if (!match) {
+    return false;
+  }
+  const exp = Number(match[1]);
+  const expected = await hmacHex(secret, `${itemId}.${exp}`);
+  const equal = await safeTokenEquals(match[2], expected);
+  return equal && exp > now;
+}
+
+function contentDisposition(filename, inline) {
+  const name = (filename || "download.bin").replace(/[\r\n]/g, " ");
+  const ascii = name.replace(/[^\x20-\x7e]|["\\;]/g, "_");
+  const encoded = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+async function handleDownloadTicket(db, env, itemId, now) {
+  const item = await getItemById(db, itemId);
+  if (!item) {
+    return jsonResponse({ error: "Item not found" }, 404);
+  }
+  if (item.status !== "pending" || item.totalChunks <= 0) {
+    return jsonResponse({ error: "Item is not downloadable" }, 409);
+  }
+  const exp = now + TICKET_TTL_MS;
+  const sig = await hmacHex(env.DROP_API_TOKEN.trim(), `${itemId}.${exp}`);
+  const ticket = `${exp}.${sig}`;
+  const base = `/api/items/${encodeURIComponent(itemId)}/download?dt=${ticket}`;
+  return jsonResponse({
+    ok: true,
+    ticket,
+    expiresAt: exp,
+    downloadPath: base,
+    inlinePath: `${base}&inline=1`,
+  });
+}
+
+async function handleDownload(db, storage, itemId, wantInline) {
+  const item = await getItemById(db, itemId);
+  if (!item || item.status !== "pending" || item.totalChunks <= 0) {
+    return jsonResponse({ error: "Item not found" }, 404);
+  }
+
+  const rawMime = (item.mimeType || "").split(";")[0].trim().toLowerCase();
+  const contentType =
+    !rawMime || UNSAFE_MIME_RE.test(rawMime)
+      ? "application/octet-stream"
+      : rawMime;
+  const inline = wantInline && INLINE_SAFE_MIME_RE.test(contentType);
+
+  let index = 0;
+  const total = item.totalChunks;
+  const stream = new ReadableStream({
+    async pull(controller) {
+      if (index >= total) {
+        controller.close();
+        return;
+      }
+      const bytes = await storage.getChunk(itemId, index);
+      if (!bytes) {
+        controller.error(new Error(`Chunk ${index} missing`));
+        return;
+      }
+      index += 1;
+      controller.enqueue(new Uint8Array(bytes));
+      if (index >= total) {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "content-length": String(item.totalBytes),
+      "content-type": contentType,
+      "content-disposition": contentDisposition(
+        item.filename || item.title,
+        inline,
+      ),
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -94,7 +233,10 @@ function combineShareInput(text, rawText, url) {
   return primary;
 }
 
-function inferMediaKind(mimeType, filename) {
+function inferMediaKind(mimeType, filename, forceFile = false) {
+  if (forceFile) {
+    return "file";
+  }
   if (mimeType.startsWith("video/")) {
     return "video";
   }
@@ -121,6 +263,11 @@ async function handleMultipartCreate(request, db, storage, now) {
     form.get("url"),
   );
   const titleField = form.get("title");
+  const direction = normalizeDirection(form.get("direction"));
+  if (direction === null) {
+    return INVALID_DIRECTION_RESPONSE();
+  }
+  const kindField = form.get("kind");
   const titleOverride = typeof titleField === "string" ? titleField.trim() : "";
   const fileEntry = form.get("file");
   const coverEntry = form.get("cover");
@@ -165,7 +312,14 @@ async function handleMultipartCreate(request, db, storage, now) {
       typeof fileEntry.type === "string" && fileEntry.type.trim()
         ? fileEntry.type.trim().toLowerCase()
         : "application/octet-stream";
-    const kind = inferMediaKind(mimeType, filename);
+    const kind = inferMediaKind(
+      mimeType,
+      filename,
+      kindField === "file" ||
+        (direction === "pc_to_phone" &&
+          !mimeType.startsWith("image/") &&
+          !mimeType.startsWith("video/")),
+    );
     const id = randomUUID();
     const sha256 = sha256Hex(bytes);
 
@@ -190,6 +344,7 @@ async function handleMultipartCreate(request, db, storage, now) {
         createdAt: now,
         syncedAt: null,
         expiresAt: now + LIMITS.PENDING_TTL_MS,
+        direction,
       },
       {
         byteLength: bytes.byteLength,
@@ -260,6 +415,7 @@ async function handleMultipartCreate(request, db, storage, now) {
     createdAt: now,
     syncedAt: null,
     expiresAt: now + LIMITS.PENDING_TTL_MS,
+    direction,
   });
 
   return jsonResponse({ item }, 201);
@@ -277,11 +433,16 @@ async function handleJsonCreate(request, db, now) {
     return jsonResponse({ error: "JSON body must be an object" }, 400);
   }
 
+  const direction = normalizeDirection(body.direction);
+  if (direction === null) {
+    return INVALID_DIRECTION_RESPONSE();
+  }
+
   if (body.mode === "chunked") {
     const kind = body.kind;
-    if (kind !== "video" && kind !== "image") {
+    if (kind !== "video" && kind !== "image" && kind !== "file") {
       return jsonResponse(
-        { error: "kind must be 'video' or 'image' for chunked uploads" },
+        { error: "kind must be 'video', 'image' or 'file' for chunked uploads" },
         400,
       );
     }
@@ -353,6 +514,7 @@ async function handleJsonCreate(request, db, now) {
       createdAt: now,
       syncedAt: null,
       expiresAt: now + LIMITS.PENDING_TTL_MS,
+      direction,
     });
 
     return jsonResponse({ item, chunkSize, totalChunks }, 201);
@@ -387,6 +549,7 @@ async function handleJsonCreate(request, db, now) {
     createdAt: now,
     syncedAt: null,
     expiresAt: now + LIMITS.PENDING_TTL_MS,
+    direction,
   });
 
   return jsonResponse({ item }, 201);
@@ -560,6 +723,43 @@ export function createWorkerHandler(options = {}) {
         return jsonResponse({ ok: true, token: expectedToken }, 200);
       }
 
+      const downloadMatch = pathname.match(DOWNLOAD_ROUTE_RE);
+      if (downloadMatch && method === "GET") {
+        const itemId = decodeURIComponent(downloadMatch[1]);
+        const secret =
+          typeof env?.DROP_API_TOKEN === "string" ? env.DROP_API_TOKEN.trim() : "";
+        if (!secret) {
+          return jsonResponse(
+            { error: "Server auth token is not configured" },
+            503,
+          );
+        }
+        let authorized = await verifyTicket(
+          url.searchParams.get("dt"),
+          itemId,
+          secret,
+          now,
+        );
+        if (!authorized) {
+          authorized = (await requireAuth(request, secret)) === null;
+        }
+        if (!authorized) {
+          return jsonResponse({ error: "Unauthorized" }, 401);
+        }
+        if (!db || !env?.DROP_KV) {
+          return jsonResponse(
+            { error: "Server storage bindings are not configured" },
+            500,
+          );
+        }
+        return handleDownload(
+          db,
+          createKvChunkStorage(env.DROP_KV),
+          itemId,
+          url.searchParams.get("inline") === "1",
+        );
+      }
+
       const authError = await requireAuth(request, env?.DROP_API_TOKEN);
       if (authError) {
         return new Response(await authError.text(), {
@@ -639,6 +839,16 @@ export function createWorkerHandler(options = {}) {
         }
       }
 
+      const ticketMatch = pathname.match(TICKET_ROUTE_RE);
+      if (ticketMatch && method === "POST") {
+        return handleDownloadTicket(
+          db,
+          env,
+          decodeURIComponent(ticketMatch[1]),
+          now,
+        );
+      }
+
       const completeMatch = pathname.match(COMPLETE_ROUTE_RE);
       if (completeMatch && method === "POST") {
         const itemId = decodeURIComponent(completeMatch[1]);
@@ -647,8 +857,14 @@ export function createWorkerHandler(options = {}) {
 
       if (pathname === "/api/queue" && method === "GET") {
         await cleanupExpired(db, now);
+        const queueDirection = normalizeDirection(
+          url.searchParams.get("direction"),
+        );
+        if (queueDirection === null) {
+          return INVALID_DIRECTION_RESPONSE();
+        }
         const [items, stats] = await Promise.all([
-          listPendingQueue(db),
+          listPendingQueue(db, queueDirection),
           getQueueStats(db),
         ]);
         return jsonResponse({
@@ -699,8 +915,14 @@ export function createWorkerHandler(options = {}) {
 
       if (pathname === "/api/recent" && method === "GET") {
         await cleanupExpired(db, now);
+        const rawRecent = url.searchParams.get("direction");
+        const recentDirection =
+          rawRecent === "all" ? "all" : normalizeDirection(rawRecent);
+        if (recentDirection === null) {
+          return INVALID_DIRECTION_RESPONSE();
+        }
         const [items, stats] = await Promise.all([
-          listRecentItems(db, 20),
+          listRecentItems(db, 20, recentDirection),
           getQueueStats(db),
         ]);
         return jsonResponse({

@@ -11,6 +11,7 @@ export function mapItemRow(row) {
   return {
     id: String(row.id),
     kind: String(row.kind),
+    direction: String(row.direction || "phone_to_pc"),
     status: String(row.status),
     platform: String(row.platform ?? ""),
     title: String(row.title ?? ""),
@@ -108,8 +109,8 @@ function buildInsertItemStatement(db, item) {
       `INSERT INTO cloud_items (
         id, kind, status, platform, title, text_content, url,
         filename, mime_type, total_bytes, chunk_size, total_chunks,
-        has_cover_chunk, cover_mime, created_at, synced_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        has_cover_chunk, cover_mime, created_at, synced_at, expires_at, direction
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       item.id,
@@ -129,6 +130,7 @@ function buildInsertItemStatement(db, item) {
       item.createdAt,
       item.syncedAt ?? null,
       item.expiresAt,
+      item.direction ?? "phone_to_pc",
     );
 }
 
@@ -229,11 +231,12 @@ export async function markItemPending(db, id) {
  *
  * @param {D1Database} db
  */
-export async function listPendingQueue(db) {
+export async function listPendingQueue(db, direction = "phone_to_pc") {
   const { results: itemRows } = await db
     .prepare(
-      "SELECT * FROM cloud_items WHERE status = 'pending' ORDER BY created_at ASC, rowid ASC",
+      "SELECT * FROM cloud_items WHERE status = 'pending' AND direction = ? ORDER BY created_at ASC, rowid ASC",
     )
+    .bind(direction)
     .all();
 
   if (!itemRows || itemRows.length === 0) {
@@ -245,9 +248,10 @@ export async function listPendingQueue(db) {
       `SELECT c.item_id, c.chunk_index, c.byte_length, c.sha256
        FROM cloud_chunks c
        INNER JOIN cloud_items i ON i.id = c.item_id
-       WHERE i.status = 'pending'
+       WHERE i.status = 'pending' AND i.direction = ?
        ORDER BY c.item_id ASC, c.chunk_index ASC`,
     )
+    .bind(direction)
     .all();
 
   const chunksByItem = new Map();
@@ -276,13 +280,20 @@ export async function listPendingQueue(db) {
  * @param {D1Database} db
  * @param {number} [limit=20]
  */
-export async function listRecentItems(db, limit = 20) {
-  const { results } = await db
-    .prepare(
-      "SELECT * FROM cloud_items ORDER BY created_at DESC, rowid DESC LIMIT ?",
-    )
-    .bind(limit)
-    .all();
+export async function listRecentItems(db, limit = 20, direction = "all") {
+  const stmt =
+    direction === "all"
+      ? db
+          .prepare(
+            "SELECT * FROM cloud_items ORDER BY created_at DESC, rowid DESC LIMIT ?",
+          )
+          .bind(limit)
+      : db
+          .prepare(
+            "SELECT * FROM cloud_items WHERE direction = ? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+          )
+          .bind(direction, limit);
+  const { results } = await stmt.all();
   return (results || []).map(mapItemRow);
 }
 
