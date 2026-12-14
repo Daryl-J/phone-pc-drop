@@ -81,7 +81,7 @@ Prerequisites: **Node.js 24+** and any domain managed on Cloudflare DNS (free pl
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/li193490375-ai/phone-pc-drop.git
+git clone https://github.com/Daryl-J/phone-pc-drop.git
 cd phone-pc-drop
 
 # 2. Install & log in to the official Cloudflare CLI
@@ -104,7 +104,7 @@ npm run setup
 ### 2. Launch the Windows Desktop App
 
 - **Option A (Recommended): Download Installer**
-  - Grab `Desktop Drop_*.exe` (NSIS) or `.msi` from [GitHub Releases](https://github.com/li193490375-ai/phone-pc-drop/releases). Includes native system tray, auto-start, single-instance guard, and bundled Node runtime — no local environment setup required.
+  - Grab `Desktop Drop_*.exe` (NSIS) or `.msi` from [GitHub Releases](https://github.com/Daryl-J/phone-pc-drop/releases). Includes native system tray, auto-start, single-instance guard, and bundled Node runtime — no local environment setup required.
 - **Option B: Run from Source (Windows PowerShell)**
   ```powershell
   npm run start:desktop
@@ -119,7 +119,7 @@ npm run setup
 1. Open the desktop app and click **「手机扫码连接」** (Pair Phone).
 2. **iPhone**: Scan the QR code with iOS Camera → opens Safari and pairs automatically → tap Share → **Add to Home Screen**. See [SHORTCUT_SETUP.md](SHORTCUT_SETUP.md) for the 3-step Apple Shortcut setup.
 3. **Android**:
-   - **Native APK (Recommended, ~48 KB)**: Download `desktop-drop.apk` from [GitHub Releases](https://github.com/li193490375-ai/phone-pc-drop/releases), toggle to **Android APK QR** on desktop, and scan `desktopdrop://pair`. Afterwards, use **Share → 桌面直传** from any Android app to stream links, photos, or ≤ 250 MB videos directly to your PC.
+   - **Native APK (Recommended, ~48 KB)**: Download `desktop-drop.apk` from [GitHub Releases](https://github.com/Daryl-J/phone-pc-drop/releases), toggle to **Android APK QR** on desktop, and scan `desktopdrop://pair`. Afterwards, use **Share → 桌面直传** from any Android app to stream links, photos, or ≤ 250 MB videos directly to your PC.
    - **WebAPK (Chrome / Edge)**: Scan the regular QR code and tap **Install App** to register native Web Share Target.
 
 ---

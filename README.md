@@ -79,7 +79,7 @@ flowchart LR
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/li193490375-ai/phone-pc-drop.git
+git clone https://github.com/Daryl-J/phone-pc-drop.git
 cd phone-pc-drop
 
 # 2. 安装并登录 Cloudflare 官方 CLI（若未安装）
@@ -106,7 +106,7 @@ npm run setup
 你可以选择以下任一方式运行电脑端：
 
 - **方式 A（推荐）：直接下载桌面端安装包**
-  - 前往 [GitHub Releases](https://github.com/li193490375-ai/phone-pc-drop/releases) 下载 `Desktop Drop_*.exe`（NSIS 安装包）或 `.msi`，安装后即带系统托盘、开机自启与内嵌运行时，无需配置环境。
+  - 前往 [GitHub Releases](https://github.com/Daryl-J/phone-pc-drop/releases) 下载 `Desktop Drop_*.exe`（NSIS 安装包）或 `.msi`，安装后即带系统托盘、开机自启与内嵌运行时，无需配置环境。
 - **方式 B：本机源码直启 & 安装桌面快捷方式（PowerShell）**
   ```powershell
   # 启动本地守护进程与桌面界面（http://127.0.0.1:43821）
