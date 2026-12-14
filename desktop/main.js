@@ -114,9 +114,34 @@ export async function startDesktopDaemon(overrides = {}) {
   };
 }
 
+export function normalizeEntryPath(filePath, platform = process.platform) {
+  if (typeof filePath !== "string" || filePath.trim() === "") {
+    return "";
+  }
+  let cleaned = filePath.trim();
+  if (platform === "win32") {
+    if (cleaned.startsWith("\\\\?\\UNC\\")) {
+      cleaned = `\\\\${cleaned.slice("\\\\?\\UNC\\".length)}`;
+    } else if (cleaned.startsWith("\\\\?\\")) {
+      cleaned = cleaned.slice("\\\\?\\".length);
+    }
+  }
+  const resolved = path.resolve(cleaned);
+  return platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function isEntryPathMatch(
+  argvPath,
+  entryFilename,
+  platform = process.platform,
+) {
+  const a = normalizeEntryPath(argvPath, platform);
+  const b = normalizeEntryPath(entryFilename, platform);
+  return Boolean(a && b && a === b);
+}
+
 function isExecutedAsEntry() {
-  if (!process.argv[1]) return false;
-  return path.resolve(process.argv[1]) === path.resolve(import.meta.filename);
+  return isEntryPathMatch(process.argv[1], import.meta.filename);
 }
 
 if (isExecutedAsEntry()) {

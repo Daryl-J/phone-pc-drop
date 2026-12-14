@@ -14,7 +14,7 @@ import path from "node:path";
 
 import { loadDesktopConfig } from "../desktop/config.js";
 import { openLocalDb } from "../desktop/db.js";
-import { startDesktopDaemon } from "../desktop/main.js";
+import { isEntryPathMatch, startDesktopDaemon } from "../desktop/main.js";
 import { createDesktopServer } from "../desktop/server.js";
 
 function createTestHarness(overrides = {}) {
@@ -143,6 +143,33 @@ async function readSseUntil(reader, predicate, timeoutMs = 3000) {
   }
   return buffer;
 }
+
+test("isEntryPathMatch handles Windows \\\\?\\ verbatim paths and case differences", () => {
+  assert.equal(
+    isEntryPathMatch(
+      "\\\\?\\E:\\Desktop Drop\\runtime\\desktop\\main.js",
+      "E:\\Desktop Drop\\runtime\\desktop\\main.js",
+      "win32",
+    ),
+    true,
+  );
+  assert.equal(
+    isEntryPathMatch(
+      "e:\\desktop drop\\runtime\\desktop\\main.js",
+      "E:\\Desktop Drop\\runtime\\desktop\\main.js",
+      "win32",
+    ),
+    true,
+  );
+  assert.equal(
+    isEntryPathMatch(
+      "\\\\?\\E:\\Desktop Drop\\runtime\\desktop\\other.js",
+      "E:\\Desktop Drop\\runtime\\desktop\\main.js",
+      "win32",
+    ),
+    false,
+  );
+});
 
 test("createDesktopServer binds strictly to 127.0.0.1, rejects 0.0.0.0, and serves /api/local/health & /api/local/items", async () => {
   const h = createTestHarness();

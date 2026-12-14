@@ -123,20 +123,35 @@ fn find_system_node_exe() -> PathBuf {
     PathBuf::from("node")
 }
 
+fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let raw = path.to_string_lossy();
+        if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = raw.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 fn check_runtime_root(root: &Path) -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let main_js = root.join("desktop").join("main.js");
+    let clean_root = strip_windows_verbatim_prefix(root);
+    let main_js = clean_root.join("desktop").join("main.js");
     if !main_js.is_file() {
         return None;
     }
 
-    let bundled_node = root.join("node.exe");
+    let bundled_node = clean_root.join("node.exe");
     let node_exe = if bundled_node.is_file() {
         bundled_node
     } else {
         find_system_node_exe()
     };
 
-    Some((node_exe, main_js, root.to_path_buf()))
+    Some((node_exe, main_js, clean_root))
 }
 
 fn resolve_runtime_paths(app: &AppHandle) -> Option<(PathBuf, PathBuf, PathBuf)> {
