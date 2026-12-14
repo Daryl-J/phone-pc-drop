@@ -1,4 +1,4 @@
-const SHELL_CACHE = "desktop-drop-shell-v4";
+const SHELL_CACHE = "desktop-drop-shell-v5";
 const SHARE_DB_NAME = "desktop-drop-share-v1";
 const SHARE_STORE_NAME = "pending";
 const SHARE_LATEST_KEY = "latest";
@@ -112,6 +112,11 @@ self.addEventListener("fetch", (event) => {
 
   // Pass through Android native WebViewClient share byte-slice streams without SW interception
   if (url.pathname.startsWith("/__android_share/")) {
+    return;
+  }
+
+  // Strictly network-only for update manifests and APK downloads
+  if (url.pathname === "/app-update.json" || url.pathname.startsWith("/downloads/")) {
     return;
   }
 

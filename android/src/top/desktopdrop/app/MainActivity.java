@@ -11,6 +11,8 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -20,6 +22,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,10 +56,18 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -85,6 +96,7 @@ public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "desktop_drop_prefs";
     private static final String KEY_SERVER_URL = "server_url";
+    private static final String KEY_SKIPPED_UPDATE_CODE = "skipped_update_code";
 
     private static final String BRIDGE_NAME = "DesktopDropNative";
     private static final String SHARE_PATH_PREFIX = "/__android_share/";
@@ -95,8 +107,13 @@ public class MainActivity extends Activity {
     private static final String PAIR_SCHEME = "desktopdrop";
     private static final String PAIR_HOST = "pair";
 
+    private static final String UPDATE_MANIFEST_PATH = "/app-update.json";
+    private static final String UPDATE_APK_FILENAME = "desktop-drop-update.apk";
+    private static final long MAX_UPDATE_APK_BYTES = 20L * 1024L * 1024L;
+
     private static final int BG_WARM_WHITE = 0xFFF9F7F4;
     private static final int REQ_FILE_CHOOSER = 0x1001;
+    private static final int REQ_UNKNOWN_SOURCES = 0x1002;
     private static final int MAX_SHARE_SESSIONS = 8;
     private static final long MAX_UNKNOWN_SIZE_PROBE_BYTES = 262144000L + 1048576L;
 
@@ -108,7 +125,10 @@ public class MainActivity extends Activity {
     private volatile boolean showingSetupPage;
     private volatile boolean showingErrorPage;
     private volatile boolean serverPageLoaded;
+    private volatile boolean autoUpdateCheckedThisLaunch;
+    private volatile File pendingInstallApk;
 
+    private final AtomicBoolean updateCheckRunning = new AtomicBoolean(false);
     private final Object shareLock = new Object();
     private String pendingShareJson;
 
@@ -626,7 +646,7 @@ public class MainActivity extends Activity {
 
         String defaultUa = s.getUserAgentString();
         if (defaultUa != null && !defaultUa.contains("DesktopDropAndroid")) {
-            s.setUserAgentString(defaultUa + " DesktopDropAndroid/1.0");
+            s.setUserAgentString(defaultUa + " DesktopDropAndroid/" + getLocalVersionName());
         }
 
         view.addJavascriptInterface(new DesktopDropNativeBridge(), BRIDGE_NAME);
@@ -670,6 +690,10 @@ public class MainActivity extends Activity {
                     serverPageLoaded = true;
                     if (hasPendingShare()) {
                         dispatchNativeShareEvent();
+                    }
+                    if (!autoUpdateCheckedThisLaunch) {
+                        autoUpdateCheckedThisLaunch = true;
+                        checkForAppUpdate(false);
                     }
                 }
             }
@@ -1037,6 +1061,390 @@ public class MainActivity extends Activity {
         public String getServerUrl() {
             String url = currentServerUrl;
             return url == null ? "" : url;
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                JSONObject info = new JSONObject();
+                info.put("versionName", getLocalVersionName());
+                info.put("versionCode", getLocalVersionCode());
+                return info.toString();
+            } catch (JSONException e) {
+                return "{\"versionName\":\"1.3.0\",\"versionCode\":3}";
+            }
+        }
+
+        @JavascriptInterface
+        public void checkForUpdate() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    checkForAppUpdate(true);
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------- In-App APK Auto-Update
+
+    private long getLocalVersionCode() {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo pi = pm.getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return pi.getLongVersionCode();
+            }
+            @SuppressWarnings("deprecation")
+            long legacyCode = pi.versionCode;
+            return legacyCode;
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private String getLocalVersionName() {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo pi = pm.getPackageInfo(getPackageName(), 0);
+            return pi.versionName == null ? "1.3.0" : pi.versionName;
+        } catch (Exception e) {
+            return "1.3.0";
+        }
+    }
+
+    private long readSkippedUpdateCode() {
+        try {
+            return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getLong(KEY_SKIPPED_UPDATE_CODE, 0L);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private void saveSkippedUpdateCode(long code) {
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putLong(KEY_SKIPPED_UPDATE_CODE, code)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void checkForAppUpdate(final boolean manual) {
+        final String serverUrl = currentServerUrl;
+        if (serverUrl == null || serverUrl.isEmpty()) {
+            if (manual) {
+                toast("请先配置服务器地址");
+            }
+            return;
+        }
+        if (!updateCheckRunning.compareAndSet(false, true)) {
+            if (manual) {
+                toast("正在检查或下载更新…");
+            }
+            return;
+        }
+        if (manual) {
+            toast("正在检查手机端更新…");
+        }
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String manifestUrl = serverUrl + UPDATE_MANIFEST_PATH + "?t=" + System.currentTimeMillis();
+                    String body = fetchHttpsText(manifestUrl, 256 * 1024);
+                    JSONObject json = new JSONObject(body);
+
+                    final long remoteCode = json.optLong("versionCode", 0L);
+                    final String remoteName = safeTrim(json.optString("versionName", ""));
+                    final String rawApkUrl = safeTrim(json.optString("apkUrl", ""));
+                    final String expectedSha256 = safeTrim(json.optString("sha256", "")).toLowerCase(Locale.US);
+                    final String notes = safeTrim(json.optString("notes", ""));
+
+                    final long localCode = getLocalVersionCode();
+                    final String localName = getLocalVersionName();
+                    if (remoteCode <= localCode || rawApkUrl.isEmpty()) {
+                        if (manual) {
+                            toast("当前已是最新版本 v" + localName);
+                        }
+                        return;
+                    }
+
+                    if (!manual && remoteCode <= readSkippedUpdateCode()) {
+                        return;
+                    }
+
+                    final String resolvedApkUrl = resolveUpdateApkUrl(serverUrl, rawApkUrl);
+                    if (resolvedApkUrl == null) {
+                        if (manual) {
+                            toast("更新地址无效（仅支持同源或 HTTPS）");
+                        }
+                        return;
+                    }
+
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) {
+                                return;
+                            }
+                            showUpdateAvailableDialog(remoteCode, remoteName, notes, resolvedApkUrl, expectedSha256, manual);
+                        }
+                    });
+                } catch (Exception e) {
+                    Log.w(TAG, "checkForAppUpdate failed", e);
+                    if (manual) {
+                        toast("检查更新失败，请确认网络畅通");
+                    }
+                } finally {
+                    updateCheckRunning.set(false);
+                }
+            }
+        }, "dd-update-check").start();
+    }
+
+    private String resolveUpdateApkUrl(String serverUrl, String rawUrl) {
+        try {
+            URI base = new URI(serverUrl + "/");
+            URI resolved = base.resolve(rawUrl).normalize();
+            if (!"https".equalsIgnoreCase(resolved.getScheme())) {
+                return null;
+            }
+            if (resolved.getUserInfo() != null && !resolved.getUserInfo().isEmpty()) {
+                return null;
+            }
+            return resolved.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String fetchHttpsText(String urlStr, int maxBytes) throws IOException {
+        HttpURLConnection conn = null;
+        InputStream in = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setRequestProperty("User-Agent", "DesktopDropAndroid/" + getLocalVersionName());
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            in = conn.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > maxBytes) {
+                    throw new IOException("Manifest too large");
+                }
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            closeQuietly(in);
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private void showUpdateAvailableDialog(final long remoteCode, final String remoteName,
+                                           final String notes, final String apkUrl,
+                                           final String expectedSha256, boolean manual) {
+        String title = remoteName.isEmpty()
+                ? "发现手机端新版本"
+                : "发现新版本 v" + remoteName;
+        String msg = notes.isEmpty()
+                ? "检测到手机端新版本，点击「立即更新」将后台校验安装包并拉起安装。"
+                : notes;
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(MainActivity.this)
+                .setTitle(title)
+                .setMessage(msg)
+                .setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        downloadAndInstallApk(apkUrl, expectedSha256);
+                    }
+                })
+                .setNegativeButton("稍后再说", null);
+
+        if (!manual) {
+            builder.setNeutralButton("跳过此版本", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    saveSkippedUpdateCode(remoteCode);
+                }
+            });
+        }
+        builder.show();
+    }
+
+    private void downloadAndInstallApk(final String apkUrl, final String expectedSha256) {
+        if (!updateCheckRunning.compareAndSet(false, true)) {
+            toast("正在下载更新，请稍候…");
+            return;
+        }
+        toast("正在下载并校验更新包…");
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                InputStream in = null;
+                FileOutputStream fos = null;
+                File partFile = null;
+                try {
+                    File updatesDir = new File(getCacheDir(), "updates");
+                    if (!updatesDir.exists() && !updatesDir.mkdirs()) {
+                        throw new IOException("Cannot create updates cache dir");
+                    }
+                    partFile = new File(updatesDir, UPDATE_APK_FILENAME + ".part");
+                    final File finalFile = new File(updatesDir, UPDATE_APK_FILENAME);
+                    if (partFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                    }
+
+                    URL url = new URL(apkUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(20000);
+                    conn.setUseCaches(false);
+                    conn.setRequestProperty("User-Agent", "DesktopDropAndroid/" + getLocalVersionName());
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new IOException("HTTP " + code);
+                    }
+
+                    MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                    in = conn.getInputStream();
+                    fos = new FileOutputStream(partFile);
+                    byte[] buf = new byte[16384];
+                    long total = 0L;
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        total += n;
+                        if (total > MAX_UPDATE_APK_BYTES) {
+                            throw new IOException("APK exceeds safety limit");
+                        }
+                        digest.update(buf, 0, n);
+                        fos.write(buf, 0, n);
+                    }
+                    fos.getFD().sync();
+                    fos.close();
+                    fos = null;
+
+                    if (total <= 0L) {
+                        throw new IOException("Empty APK file");
+                    }
+
+                    if (!expectedSha256.isEmpty()) {
+                        byte[] hashBytes = digest.digest();
+                        StringBuilder hex = new StringBuilder(hashBytes.length * 2);
+                        for (byte b : hashBytes) {
+                            hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                            hex.append(Character.forDigit(b & 0xF, 16));
+                        }
+                        if (!expectedSha256.equalsIgnoreCase(hex.toString())) {
+                            throw new IOException("SHA-256 mismatch");
+                        }
+                    }
+
+                    if (finalFile.exists() && !finalFile.delete()) {
+                        Log.w(TAG, "Could not remove old cached APK");
+                    }
+                    if (!partFile.renameTo(finalFile)) {
+                        throw new IOException("Failed to finalize update APK");
+                    }
+
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            triggerApkInstall(finalFile);
+                        }
+                    });
+                } catch (Exception e) {
+                    Log.e(TAG, "downloadAndInstallApk failed", e);
+                    if (partFile != null && partFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        partFile.delete();
+                    }
+                    toast("更新包下载或校验失败，请稍后重试");
+                } finally {
+                    closeQuietly(in);
+                    if (fos != null) {
+                        try {
+                            fos.close();
+                        } catch (IOException ignored) {
+                        }
+                    }
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                    updateCheckRunning.set(false);
+                }
+            }
+        }, "dd-update-download").start();
+    }
+
+    private void triggerApkInstall(final File apkFile) {
+        if (isFinishing() || isDestroyed() || apkFile == null || !apkFile.isFile()) {
+            return;
+        }
+        pendingInstallApk = apkFile;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getPackageManager().canRequestPackageInstalls()) {
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("需要开启安装权限")
+                    .setMessage("请允许「桌面直传」安装更新包，开启后将自动继续安装。")
+                    .setPositiveButton("去开启", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            try {
+                                Intent intent = new Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:" + getPackageName()));
+                                startActivityForResult(intent, REQ_UNKNOWN_SOURCES);
+                            } catch (Exception e) {
+                                toast("请在系统设置中允许本应用安装未知应用");
+                            }
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+
+        launchApkInstallerIntent(apkFile);
+    }
+
+    private void launchApkInstallerIntent(File apkFile) {
+        try {
+            Uri uri = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? ApkFileProvider.buildUri(this, apkFile)
+                    : Uri.fromFile(apkFile);
+            Intent installIntent = new Intent(Intent.ACTION_VIEW);
+            installIntent.setDataAndType(uri, "application/vnd.android.package-archive");
+            installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(installIntent);
+        } catch (Exception e) {
+            Log.e(TAG, "launchApkInstallerIntent failed", e);
+            toast("无法拉起系统安装界面，请稍后重试");
         }
     }
 
@@ -1576,6 +1984,17 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_UNKNOWN_SOURCES) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && getPackageManager().canRequestPackageInstalls()
+                    && pendingInstallApk != null
+                    && pendingInstallApk.isFile()) {
+                launchApkInstallerIntent(pendingInstallApk);
+            } else {
+                toast("未获得安装权限，可在系统设置开启后重试");
+            }
+            return;
+        }
         if (requestCode != REQ_FILE_CHOOSER) {
             super.onActivityResult(requestCode, resultCode, data);
             return;

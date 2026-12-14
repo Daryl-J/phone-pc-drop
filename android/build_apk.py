@@ -20,6 +20,7 @@ Output:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -535,7 +536,7 @@ def sign(env: dict[str, str], apk: Path, ks_path: Path) -> None:
     log(f"Signed APK -> {OUT_APK}")
 
 
-def verify(env: dict[str, str]) -> None:
+def verify(env: dict[str, str]) -> tuple[str, int]:
     out = run([tool("apksigner"), "verify", "--verbose", "--print-certs", OUT_APK], env)
     print(out.strip(), flush=True)
     raw = OUT_APK.read_bytes()
@@ -544,21 +545,61 @@ def verify(env: dict[str, str]) -> None:
     size_kb = size_bytes / 1024.0
     log(f"APK size: {size_bytes} bytes ({size_kb:.1f} KB)")
     log(f"APK SHA-256: {digest}")
+    return digest, size_bytes
 
 
-def read_manifest_meta() -> tuple[str, str]:
+def publish_public_update(
+    version_code: int,
+    version_name: str,
+    sha256_hex: str,
+    size_bytes: int,
+) -> None:
+    public_dir = PROJECT_DIR / "public"
+    downloads_dir = public_dir / "downloads"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    public_apk = downloads_dir / "desktop-drop.apk"
+    shutil.copyfile(OUT_APK, public_apk)
+
+    notes = os.environ.get(
+        "DESKTOP_DROP_APK_NOTES",
+        "支持手机端自动检查更新、SHA-256 校验安装与 PWA 自动热更新。",
+    ).strip()
+    manifest_payload = {
+        "versionCode": version_code,
+        "versionName": version_name,
+        "apkUrl": "/downloads/desktop-drop.apk",
+        "sha256": sha256_hex,
+        "sizeBytes": size_bytes,
+        "notes": notes,
+    }
+    manifest_path = public_dir / "app-update.json"
+    manifest_path.write_text(
+        json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    log(f"Published OTA manifest -> {manifest_path} & {public_apk}")
+
+
+def read_manifest_meta() -> tuple[str, str, int]:
     text = MANIFEST.read_text(encoding="utf-8")
     pkg = re.search(r'package="([^"]+)"', text)
     ver = re.search(r'android:versionName="([^"]+)"', text)
-    return (pkg.group(1) if pkg else "?"), (ver.group(1) if ver else "?")
+    code = re.search(r'android:versionCode="(\d+)"', text)
+    return (
+        (pkg.group(1) if pkg else "?"),
+        (ver.group(1) if ver else "?"),
+        (int(code.group(1)) if code else 0),
+    )
 
 
 # --------------------------------------------------------------------------- Main
 
 
 def main() -> None:
-    pkg, ver = read_manifest_meta()
-    log(f"Package: {pkg}  version: {ver}  minSdk: {MIN_SDK}  targetSdk: {TARGET_SDK}")
+    pkg, ver, ver_code = read_manifest_meta()
+    log(
+        f"Package: {pkg}  version: {ver} ({ver_code})  minSdk: {MIN_SDK}  targetSdk: {TARGET_SDK}"
+    )
 
     resolve_sdk()
     jdk = find_jdk()
@@ -582,7 +623,11 @@ def main() -> None:
     aligned = zipalign(env, assembled)
     ensure_keystore(jdk, env, ks_path, is_ephemeral_ci)
     sign(env, aligned, ks_path)
-    verify(env)
+    digest, size_bytes = verify(env)
+    if not is_ephemeral_ci:
+        publish_public_update(ver_code, ver, digest, size_bytes)
+    else:
+        log("Ephemeral CI keystore detected; keeping tracked public OTA files untouched.")
     log("Build succeeded.")
 
 

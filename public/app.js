@@ -61,6 +61,10 @@ const els = {
   settingsBtn: document.getElementById("settingsBtn"),
   authBanner: document.getElementById("authBanner"),
   openSettingsFromBannerBtn: document.getElementById("openSettingsFromBannerBtn"),
+  pwaUpdateBanner: document.getElementById("pwaUpdateBanner"),
+  pwaUpdateTitle: document.getElementById("pwaUpdateTitle"),
+  pwaUpdateDesc: document.getElementById("pwaUpdateDesc"),
+  applyPwaUpdateBtn: document.getElementById("applyPwaUpdateBtn"),
 
   tabSendBtn: document.getElementById("tabSendBtn"),
   tabInboxBtn: document.getElementById("tabInboxBtn"),
@@ -114,6 +118,9 @@ const els = {
   copyAuthHeaderBtn: document.getElementById("copyAuthHeaderBtn"),
   nativeServerSection: document.getElementById("nativeServerSection"),
   switchServerBtn: document.getElementById("switchServerBtn"),
+  appVersionBadge: document.getElementById("appVersionBadge"),
+  appUpdateHint: document.getElementById("appUpdateHint"),
+  checkUpdateBtn: document.getElementById("checkUpdateBtn"),
   toast: document.getElementById("toast"),
 };
 
@@ -840,6 +847,20 @@ function syncSettingsDrawerState() {
     els.nativeServerSection.hidden =
       typeof window.DesktopDropNative?.openServerSetup !== "function";
   }
+  if (els.appVersionBadge) {
+    let label = "PWA 网页版 · 自动热更新";
+    if (typeof window.DesktopDropNative?.getAppVersion === "function") {
+      try {
+        const info = JSON.parse(window.DesktopDropNative.getAppVersion() || "{}");
+        if (info?.versionName) {
+          label = `Android v${info.versionName} (build ${info.versionCode ?? "?"})`;
+        }
+      } catch {
+        label = "Android 原生版";
+      }
+    }
+    els.appVersionBadge.textContent = label;
+  }
 }
 
 function openSettingsDialog() {
@@ -1530,6 +1551,14 @@ function wireEvents() {
       window.DesktopDropNative.openServerSetup();
     }
   });
+
+  els.applyPwaUpdateBtn?.addEventListener("click", () => {
+    window.location.reload();
+  });
+
+  els.checkUpdateBtn?.addEventListener("click", () => {
+    void handleManualUpdateCheck();
+  });
 }
 
 function readAndDeletePendingShare() {
@@ -1789,12 +1818,116 @@ async function claimPairingCodeOnLoad(pairCode) {
   }
 }
 
-function registerServiceWorker() {
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
-    });
+let swRegistration = null;
+let lastSwUpdateCheckAt = 0;
+
+function showPwaUpdateReady(title = "发现手机端新版本", desc = "最新页面资源已准备就绪，点击立即刷新生效") {
+  if (!els.pwaUpdateBanner) return;
+  if (els.pwaUpdateTitle) els.pwaUpdateTitle.textContent = title;
+  if (els.pwaUpdateDesc) els.pwaUpdateDesc.textContent = desc;
+  els.pwaUpdateBanner.hidden = false;
+}
+
+async function checkSwUpdateNow({ force = false } = {}) {
+  if (!swRegistration) return false;
+  const now = Date.now();
+  if (!force && now - lastSwUpdateCheckAt < 60_000) {
+    return false;
   }
+  lastSwUpdateCheckAt = now;
+  try {
+    await swRegistration.update();
+    return Boolean(swRegistration.waiting || swRegistration.installing);
+  } catch {
+    return false;
+  }
+}
+
+async function handleManualUpdateCheck() {
+  if (typeof window.DesktopDropNative?.checkForUpdate === "function") {
+    window.DesktopDropNative.checkForUpdate();
+    return;
+  }
+
+  if (!els.checkUpdateBtn) return;
+  els.checkUpdateBtn.disabled = true;
+  if (els.appUpdateHint) {
+    els.appUpdateHint.textContent = "正在检查页面与安装包更新…";
+  }
+  try {
+    const swUpdated = await checkSwUpdateNow({ force: true });
+    let manifest = null;
+    try {
+      const res = await fetch(`/app-update.json?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) manifest = await res.json();
+    } catch {
+      manifest = null;
+    }
+
+    if (swUpdated) {
+      showPwaUpdateReady();
+      if (els.appUpdateHint) {
+        els.appUpdateHint.textContent = "已获取新版本，点击页面上方「立即更新」刷新生效";
+      }
+      showToast("发现页面新版本，请点击立即更新");
+    } else if (manifest?.versionName) {
+      if (els.appUpdateHint) {
+        els.appUpdateHint.textContent = `当前网页已是最新（服务端 APK 最新 v${manifest.versionName}）`;
+      }
+      showToast(`网页已是最新（APK 最新 v${manifest.versionName}）`);
+    } else {
+      if (els.appUpdateHint) {
+        els.appUpdateHint.textContent = "当前网页已是最新版本";
+      }
+      showToast("当前已是最新版本");
+    }
+  } finally {
+    els.checkUpdateBtn.disabled = false;
+  }
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let updateNotified = false;
+
+  const notifyUpdate = () => {
+    if (updateNotified) return;
+    updateNotified = true;
+    showPwaUpdateReady();
+    if (!state.isUploading) {
+      showToast("手机端已更新，点击「立即更新」生效");
+    }
+  };
+
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController) {
+      notifyUpdate();
+    }
+  });
+
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("/sw.js")
+      .then((reg) => {
+        swRegistration = reg;
+        lastSwUpdateCheckAt = Date.now();
+        if (reg.waiting && hadController) {
+          notifyUpdate();
+        }
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener("statechange", () => {
+            if (worker.state === "installed" && navigator.serviceWorker.controller) {
+              notifyUpdate();
+            }
+          });
+        });
+      })
+      .catch(() => {});
+  });
 }
 
 async function init() {
@@ -1818,6 +1951,7 @@ async function init() {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
+      void checkSwUpdateNow({ force: false });
       if (state.token) {
         void refreshInbox({ silent: true });
       }

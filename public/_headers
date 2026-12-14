@@ -1,0 +1,5 @@
+/app-update.json
+  Cache-Control: no-store
+
+/sw.js
+  Cache-Control: no-cache

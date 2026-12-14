@@ -1,0 +1,8 @@
+{
+  "versionCode": 3,
+  "versionName": "1.3.0",
+  "apkUrl": "/downloads/desktop-drop.apk",
+  "sha256": "17d0c9f8db1fa2f5ac9fd700b6404f47c833af507143ccff7464ab20be24136f",
+  "sizeBytes": 58153,
+  "notes": "支持手机端自动检查更新、SHA-256 校验安装与 PWA 自动热更新。"
+}

@@ -95,6 +95,16 @@
           </button>
         </section>
 
+        <section id="pwaUpdateBanner" class="auth-banner auth-banner--update" hidden>
+          <div class="auth-banner-copy">
+            <span id="pwaUpdateTitle" class="auth-banner-title">发现手机端新版本</span>
+            <span id="pwaUpdateDesc" class="auth-banner-desc">最新页面资源已准备就绪，点击立即刷新生效</span>
+          </div>
+          <button id="applyPwaUpdateBtn" type="button" class="pill-btn pill-btn--accent">
+            立即更新
+          </button>
+        </section>
+
         <div class="segmented-tabs" role="tablist" aria-label="传输方向">
           <button
             id="tabSendBtn"
@@ -356,6 +366,19 @@
           <button id="switchServerBtn" type="button" class="secondary-btn">
             切换服务器地址
           </button>
+        </div>
+
+        <div class="sheet-section">
+          <span class="field-label">应用版本与自动更新</span>
+          <div class="version-card">
+            <div class="version-card-meta">
+              <span id="appVersionBadge" class="version-badge tabular">PWA 网页版</span>
+              <span id="appUpdateHint" class="version-hint">打开或切回前台时自动检查新版本</span>
+            </div>
+            <button id="checkUpdateBtn" type="button" class="secondary-btn version-check-btn">
+              检查更新
+            </button>
+          </div>
         </div>
 
         <div class="sheet-section">
