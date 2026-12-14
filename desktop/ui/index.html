@@ -7,41 +7,223 @@
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%23FFFFFF'/%3E%3Cpath d='M6 15v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2' stroke='%231C1B18' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M12 15V4m0 0L8 8m4-4 4 4' stroke='%232563EB' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%23FFFFFF'/%3E%3Cpath d='M6 15v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2' stroke='%231C1B18' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M12 15V4m0 0L8 8m4-4 4 4' stroke='%23C84B31' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <div class="desktop-shell">
-      <header class="topbar">
-        <div class="topbar-inner">
-          <div class="topbar-row-primary">
-            <div class="brand">
-              <span class="brand-mark" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+    <div class="app-frame">
+      <!-- 顶部自绘一体标题栏（Tauri 无边框拖拽区 + 自动显隐窗控按钮） -->
+      <header id="appTitlebar" class="titlebar">
+        <div id="titlebarDrag" class="titlebar-drag" data-tauri-drag-region>
+          <span class="titlebar-brand" data-tauri-drag-region>
+            <span class="titlebar-mark" aria-hidden="true" data-tauri-drag-region>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
+                  stroke="#1C1B18"
+                  stroke-width="2.1"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
+                  stroke="#C84B31"
+                  stroke-width="2.3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span class="titlebar-name" data-tauri-drag-region>桌面直传</span>
+            <span class="titlebar-sub" data-tauri-drag-region>Desktop Drop</span>
+          </span>
+        </div>
+
+        <div id="winControls" class="win-controls" hidden aria-label="窗口控制">
+          <button
+            id="winMinBtn"
+            type="button"
+            class="win-btn"
+            aria-label="最小化"
+            title="最小化"
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2 6h8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+          <button
+            id="winMaxBtn"
+            type="button"
+            class="win-btn"
+            aria-label="最大化或还原"
+            title="最大化 / 还原"
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" stroke="currentColor" stroke-width="1.3" />
+            </svg>
+          </button>
+          <button
+            id="winCloseBtn"
+            type="button"
+            class="win-btn win-btn--close"
+            aria-label="隐藏到系统托盘"
+            title="隐藏到系统托盘"
+          >
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <!-- 左侧固定导航栏 -->
+        <aside class="sidebar" aria-label="主导航">
+          <nav id="sidebarNav" class="sidebar-nav">
+            <div class="nav-group">
+              <button
+                type="button"
+                class="nav-item"
+                data-view="overview"
+                aria-current="page"
+              >
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="7.5" height="7.5" rx="2" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="13.5" y="3" width="7.5" height="7.5" rx="2" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="3" y="13.5" width="7.5" height="7.5" rx="2" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2" stroke="currentColor" stroke-width="1.9" />
+                </svg>
+                <span class="nav-label">概览</span>
+              </button>
+            </div>
+
+            <div class="nav-group">
+              <span class="nav-group-label">收件与发件</span>
+
+              <button type="button" class="nav-item" data-view="all">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 13V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M4 13h4.5l1.8 2.5h3.4l1.8-2.5H20v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" />
+                </svg>
+                <span class="nav-label">全部收件</span>
+                <span id="navCountAll" class="nav-badge tabular" hidden>0</span>
+              </button>
+
+              <button type="button" class="nav-item" data-view="video">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="5" width="14" height="14" rx="2.5" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M17 10l4-2.5v9L17 14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span class="nav-label">纯视频</span>
+                <span id="navCountVideo" class="nav-badge tabular" hidden>0</span>
+              </button>
+
+              <button type="button" class="nav-item" data-view="image">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2.5" stroke="currentColor" stroke-width="1.9" />
+                  <circle cx="8.5" cy="9.5" r="1.5" fill="currentColor" />
+                  <path d="M21 16l-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 19" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span class="nav-label">图片</span>
+                <span id="navCountImage" class="nav-badge tabular" hidden>0</span>
+              </button>
+
+              <button type="button" class="nav-item" data-view="link">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M10 14a4 4 0 0 0 5.66 0l3.17-3.17a4 4 0 0 0-5.66-5.66L11.5 6.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M14 10a4 4 0 0 0-5.66 0l-3.17 3.17a4 4 0 0 0 5.66 5.66l1.67-1.63" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                </svg>
+                <span class="nav-label">平台链接</span>
+                <span id="navCountLink" class="nav-badge tabular" hidden>0</span>
+              </button>
+
+              <button type="button" class="nav-item" data-view="text">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M6 4h9l4 4v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V5.5A1.5 1.5 0 0 1 6.5 4H6Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" />
+                  <path d="M9 12h6M9 16h4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                </svg>
+                <span class="nav-label">文本</span>
+                <span id="navCountText" class="nav-badge tabular" hidden>0</span>
+              </button>
+
+              <button type="button" class="nav-item" data-view="outbox">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="6" y="2.5" width="12" height="19" rx="2.5" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M12 14V7.5m0 0-2.8 2.8M12 7.5l2.8 2.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span class="nav-label">发给手机</span>
+                <span id="navCountOutbox" class="nav-badge nav-badge--accent tabular" hidden>0</span>
+              </button>
+            </div>
+
+            <div class="nav-group nav-group--tools">
+              <span class="nav-group-label">快捷工具</span>
+
+              <button id="pairQrBtn" type="button" class="nav-item">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M18 18h3v3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span class="nav-label">手机扫码连接</span>
+              </button>
+
+              <button id="settingsBtn" type="button" class="nav-item">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.9" />
                   <path
-                    d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
-                    stroke="#1C1B18"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                  />
-                  <path
-                    d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
-                    stroke="#2563EB"
-                    stroke-width="2.2"
+                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+                    stroke="currentColor"
+                    stroke-width="1.7"
                     stroke-linecap="round"
                     stroke-linejoin="round"
                   />
                 </svg>
-              </span>
-              <div class="brand-copy">
-                <h1 class="brand-title">桌面直传</h1>
-                <span id="itemCountBadge" class="count-chip tabular">0 条</span>
+                <span class="nav-label">设置</span>
+              </button>
+
+              <button id="openDropDirBtn" type="button" class="nav-item">
+                <svg class="nav-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7L12.6 7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span class="nav-label">打开桌面文件夹</span>
+              </button>
+            </div>
+          </nav>
+
+          <!-- 左下角常驻状态区（仿 LavaTranslate） -->
+          <div class="sidebar-footer">
+            <button
+              id="syncStatusPill"
+              type="button"
+              class="sidebar-status-card"
+              title="本地服务与云端同步状态"
+            >
+              <div class="sidebar-status-row">
+                <span id="syncDot" class="sync-dot" data-state="idle"></span>
+                <span id="syncStatusText" class="sidebar-status-text">连接中…</span>
               </div>
+              <span id="appVersionText" class="sidebar-version tabular">v1.2.0</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- 右侧主舞台 -->
+        <div class="stage-column">
+          <div class="stage-topbar">
+            <div class="stage-heading">
+              <h1 id="stageTitle" class="stage-title">概览</h1>
+              <span id="itemCountBadge" class="count-chip tabular">0 条</span>
             </div>
 
             <div class="search-box">
-              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2" />
                 <path d="M20 20L16.2 16.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
               </svg>
@@ -55,25 +237,8 @@
               <kbd class="search-kbd" aria-hidden="true">/</kbd>
             </div>
 
-            <div class="topbar-actions">
-              <div
-                id="syncStatusPill"
-                class="sync-pill tabular"
-                title="本地服务与云端同步状态"
-              >
-                <span id="syncDot" class="sync-dot" data-state="idle"></span>
-                <span id="syncStatusText">连接中…</span>
-              </div>
-
-              <button id="sendToPhoneBtn" type="button" class="pill-btn pill-btn--send">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <rect x="6" y="2" width="12" height="20" rx="2.5" stroke="currentColor" stroke-width="1.9" />
-                  <path d="M12 14V7m0 0-3 3m3-3 3 3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-                <span>发给手机</span>
-              </button>
-
-              <button id="syncNowBtn" type="button" class="pill-btn pill-btn--accent">
+            <div class="stage-actions">
+              <button id="syncNowBtn" type="button" class="pill-btn">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path
                     d="M21 12a9 9 0 0 1-15.5 6.3M3 12a9 9 0 0 1 15.5-6.3"
@@ -92,96 +257,163 @@
                 <span>立即同步</span>
               </button>
 
-              <button id="openDropDirBtn" type="button" class="pill-btn">
+              <button id="sendToPhoneBtn" type="button" class="pill-btn pill-btn--accent">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7L12.6 7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
-                    stroke="currentColor"
-                    stroke-width="1.9"
-                    stroke-linejoin="round"
-                  />
+                  <rect x="6" y="2" width="12" height="20" rx="2.5" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M12 14V7m0 0-3 3m3-3 3 3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
-                <span>打开桌面文件夹</span>
-              </button>
-
-              <button id="pairQrBtn" type="button" class="pill-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
-                  <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
-                  <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
-                  <path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M18 18h3v3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-                <span>手机扫码连接</span>
-              </button>
-
-              <button id="settingsBtn" type="button" class="pill-btn">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.9" />
-                  <path
-                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
-                    stroke="currentColor"
-                    stroke-width="1.7"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-                <span>设置</span>
+                <span>发给手机</span>
               </button>
             </div>
           </div>
 
-          <nav class="filter-bar" aria-label="按内容类型筛选">
-            <div id="categoryTabs" class="category-tabs" role="tablist">
-              <button type="button" class="cat-pill" role="tab" aria-selected="true" data-kind="">
-                全部
+          <main id="mainStage" class="main-stage">
+            <section id="setupBanner" class="setup-banner" hidden>
+              <div class="setup-banner-copy">
+                <span class="setup-banner-badge">首次配置引导</span>
+                <div class="setup-banner-text">
+                  <strong class="setup-banner-title">尚未连接云端中转站</strong>
+                  <p class="setup-banner-desc">
+                    填一次云端服务地址与访问口令即可开启自动无损收图、收视频与手机扫码配对。
+                  </p>
+                </div>
+              </div>
+              <button id="openSettingsFromBannerBtn" type="button" class="pill-btn pill-btn--accent">
+                立即设置
               </button>
-              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="video">
-                纯视频
-              </button>
-              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="image">
-                图片
-              </button>
-              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="link">
-                平台链接
-              </button>
-              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="text">
-                文本
-              </button>
-              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="outbox">
-                发给手机
-              </button>
-            </div>
-            <span id="dropDirHint" class="drop-dir-hint" title=""></span>
-          </nav>
+            </section>
+
+            <!-- 概览仪表盘（默认首屏） -->
+            <section id="overviewView" class="overview-view">
+              <div class="hero-card">
+                <div class="hero-content">
+                  <span class="hero-eyebrow">双向无损直传 · 本地优先</span>
+                  <h2 class="hero-title">手机 ↔ 电脑，一丢即达</h2>
+                  <p class="hero-subtitle">
+                    跨网互传原图、≤ 250 MB 大视频、文件与平台链接，关机暂存云端、开机自动无损落盘并清理云端配额。
+                  </p>
+
+                  <div class="hero-shortcuts" aria-label="快捷操作提示">
+                    <span class="key-pill">
+                      <kbd class="key-cap">Alt</kbd>
+                      <span class="key-plus">+</span>
+                      <kbd class="key-cap">Shift</kbd>
+                      <span class="key-plus">+</span>
+                      <kbd class="key-cap">D</kbd>
+                      <span class="key-desc">唤起窗口</span>
+                    </span>
+                    <span class="key-pill">
+                      <kbd class="key-cap">Ctrl</kbd>
+                      <span class="key-plus">+</span>
+                      <kbd class="key-cap">V</kbd>
+                      <span class="key-desc">粘贴直传</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div class="hero-actions">
+                  <button id="heroSendBtn" type="button" class="hero-btn hero-btn--primary">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <rect x="6" y="2" width="12" height="20" rx="2.5" stroke="currentColor" stroke-width="2" />
+                      <path d="M12 14V7m0 0-3 3m3-3 3 3" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>发给手机</span>
+                  </button>
+                  <button id="heroPairBtn" type="button" class="hero-btn hero-btn--ghost">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                      <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                      <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                      <path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M18 18h3v3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>手机扫码连接</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 4 格状态小卡 -->
+              <div class="status-grid" aria-label="运行状态总览">
+                <button id="statusCloudCard" type="button" class="status-card status-card--interactive">
+                  <div class="status-card-top">
+                    <span class="status-card-label">云端中转</span>
+                    <span id="statusCloudBadge" class="status-pill" data-tone="idle">检测中</span>
+                  </div>
+                  <div id="statusCloudValue" class="status-card-value">正在读取配置…</div>
+                  <div id="statusCloudMeta" class="status-card-meta">点击前往连接设置</div>
+                </button>
+
+                <button id="statusDropDirCard" type="button" class="status-card status-card--interactive">
+                  <div class="status-card-top">
+                    <span class="status-card-label">桌面落盘目录</span>
+                    <span class="status-pill" data-tone="neutral">点击打开</span>
+                  </div>
+                  <div id="statusDropDirValue" class="status-card-value">手机直传\</div>
+                  <div id="statusDropDirMeta" class="status-card-meta mono-ellipsis">等待加载目录…</div>
+                </button>
+
+                <div id="statusFfmpegCard" class="status-card">
+                  <div class="status-card-top">
+                    <span class="status-card-label">媒体引擎</span>
+                    <span id="statusFfmpegBadge" class="status-pill" data-tone="idle">检测中</span>
+                  </div>
+                  <div id="statusFfmpegValue" class="status-card-value">ffmpeg 探测中</div>
+                  <div id="statusFfmpegMeta" class="status-card-meta">用于视频首帧与 HEIC 预览</div>
+                </div>
+
+                <button id="statusLoopbackCard" type="button" class="status-card status-card--interactive">
+                  <div class="status-card-top">
+                    <span class="status-card-label">本地回环服务</span>
+                    <span id="statusLoopbackBadge" class="status-pill" data-tone="ok">运行中</span>
+                  </div>
+                  <div class="status-card-value tabular">127.0.0.1:43821</div>
+                  <div id="statusLoopbackMeta" class="status-card-meta tabular">已收 0 条 · 点击查看全部</div>
+                </button>
+              </div>
+
+              <!-- 最近收到画报预览 -->
+              <div class="recent-section">
+                <div class="section-header">
+                  <div class="section-header-copy">
+                    <h3 class="section-title">最近收到</h3>
+                    <span id="recentCountHint" class="section-sub tabular">展示最新 6 条</span>
+                  </div>
+                  <button id="recentViewAllBtn" type="button" class="link-action-btn">
+                    <span>查看全部</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div id="recentGrid" class="recent-grid" aria-live="polite"></div>
+
+                <div id="recentEmpty" class="recent-empty" hidden>
+                  <p class="recent-empty-title">还没有收到手机传来的内容</p>
+                  <p class="recent-empty-desc">
+                    用手机扫码配对后，发送抖音/B站/小红书链接、原图或 ≤ 250 MB 视频，数秒内自动出现在这里。
+                  </p>
+                  <button id="recentPairBtn" type="button" class="pill-btn pill-btn--accent">
+                    手机扫码连接
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 分类卡片流视图 -->
+            <section id="collectionView" class="collection-view" hidden>
+              <div id="cardsGrid" class="cards-grid" aria-live="polite"></div>
+
+              <section id="emptyState" class="empty-state" hidden>
+                <div class="empty-badge" aria-hidden="true">桌面直传</div>
+                <h2 id="emptyTitle" class="empty-title">还没有收到内容</h2>
+                <p id="emptyDesc" class="empty-desc">
+                  在手机 PWA 发送链接、照片或视频后，电脑将在数秒内自动无损落盘并出现在这里。
+                </p>
+              </section>
+            </section>
+          </main>
         </div>
-      </header>
-
-      <main class="main-stage">
-        <section id="setupBanner" class="setup-banner" hidden>
-          <div class="setup-banner-copy">
-            <span class="setup-banner-badge">首次配置引导</span>
-            <div class="setup-banner-text">
-              <strong class="setup-banner-title">尚未连接云端中转站</strong>
-              <p class="setup-banner-desc">
-                填一次云端服务地址与访问口令即可开启自动无损收图、收视频与手机扫码配对。
-              </p>
-            </div>
-          </div>
-          <button id="openSettingsFromBannerBtn" type="button" class="pill-btn pill-btn--accent">
-            立即设置
-          </button>
-        </section>
-
-        <div id="cardsGrid" class="cards-grid" aria-live="polite"></div>
-
-        <section id="emptyState" class="empty-state" hidden>
-          <div class="empty-badge" aria-hidden="true">桌面直传</div>
-          <h2 id="emptyTitle" class="empty-title">还没有收到内容</h2>
-          <p id="emptyDesc" class="empty-desc">
-            在手机 PWA 发送链接、照片或视频后，电脑将在数秒内自动无损落盘并出现在这里。
-          </p>
-        </section>
-      </main>
+      </div>
     </div>
 
     <input id="coverFileInput" type="file" accept="image/*" hidden />

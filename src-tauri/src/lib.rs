@@ -15,6 +15,9 @@ use tauri::{
     AppHandle, Manager, RunEvent, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartManagerExt};
+use tauri_plugin_global_shortcut::{
+    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -269,6 +272,34 @@ fn restore_main_window(app: &AppHandle) {
     }
 }
 
+fn setup_global_shortcut(app: &AppHandle) {
+    let wakeup_shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyD);
+    let plugin_result = app.plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(move |app_handle, shortcut, event| {
+                if shortcut == &wakeup_shortcut && event.state() == ShortcutState::Pressed {
+                    restore_main_window(app_handle);
+                }
+            })
+            .build(),
+    );
+
+    if let Err(err) = plugin_result {
+        append_host_log(&format!(
+            "Failed to initialize global shortcut plugin: {err}"
+        ));
+        return;
+    }
+
+    if let Err(err) = app.global_shortcut().register(wakeup_shortcut) {
+        append_host_log(&format!(
+            "Failed to register Alt+Shift+D global shortcut: {err}"
+        ));
+    } else {
+        append_host_log("Registered global shortcut: Alt+Shift+D");
+    }
+}
+
 fn trigger_sync_now() {
     std::thread::spawn(|| {
         let addr = SocketAddr::from(([127, 0, 0, 1], LOCAL_DAEMON_PORT));
@@ -398,6 +429,7 @@ pub fn run() {
             let handle = app.handle();
             spawn_node_daemon(handle);
             setup_tray(handle)?;
+            setup_global_shortcut(handle);
             Ok(())
         })
         .on_window_event(|window, event| {

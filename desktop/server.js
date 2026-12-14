@@ -20,9 +20,23 @@ import {
 } from "./files.js";
 import {
   copyImageToClipboard,
+  findFfmpegBinary,
   openExternal,
   openInExplorer,
 } from "./media.js";
+
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+    );
+    return typeof pkg?.version === "string" && pkg.version.trim()
+      ? pkg.version.trim()
+      : "1.2.0";
+  } catch {
+    return "1.2.0";
+  }
+})();
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 43821;
@@ -833,10 +847,18 @@ export function createDesktopServer({
       const { pathname, searchParams } = reqUrl;
 
       if (method === "GET" && pathname === "/api/local/health") {
+        const itemCount =
+          typeof store.countItems === "function"
+            ? store.countItems()
+            : store.listItems({ limit: 10000 }).length;
         sendJson(res, 200, {
           ok: true,
+          version: APP_VERSION,
           status: currentStatus(),
           dropDir: config.dropDir,
+          cloudConfigured: Boolean(config.apiUrl && config.apiToken),
+          ffmpegReady: Boolean(findFfmpegBinary("ffmpeg")),
+          itemCount,
         });
         return;
       }

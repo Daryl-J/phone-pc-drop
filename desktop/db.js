@@ -116,6 +116,7 @@ export function openLocalDb(dbPath) {
   `);
 
   const getStmt = db.prepare("SELECT * FROM items WHERE id = ?");
+  const countStmt = db.prepare("SELECT COUNT(*) AS total FROM items");
   const updateCoverStmt = db.prepare(
     "UPDATE items SET cover_path = ? WHERE id = ?",
   );
@@ -237,6 +238,11 @@ export function openLocalDb(dbPath) {
     return Number(info.changes ?? 0) > 0;
   }
 
+  function countItems() {
+    const row = countStmt.get();
+    return Number(row?.total ?? 0);
+  }
+
   function close() {
     db.close();
   }
@@ -246,6 +252,7 @@ export function openLocalDb(dbPath) {
     upsertItem,
     getItem,
     listItems,
+    countItems,
     updateEnrichment,
     updateCover,
     deleteItem,

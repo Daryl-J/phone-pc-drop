@@ -10,11 +10,24 @@ const PLATFORM_LABELS = Object.freeze({
   web: "网页链接",
 });
 
+const VIEW_TITLES = Object.freeze({
+  overview: "概览",
+  all: "全部收件",
+  video: "纯视频",
+  image: "图片",
+  link: "平台链接",
+  text: "文本",
+  outbox: "发给手机",
+});
+
+const MAX_UPLOAD_BYTES = 262144000;
+
 const state = {
-  items: [],
-  kind: "",
+  allItems: [],
+  activeView: "overview",
   q: "",
   syncStatus: null,
+  health: null,
   sseConnected: false,
   dropDir: "",
   coverVersions: new Map(),
@@ -32,21 +45,65 @@ const state = {
 };
 
 const els = {
-  itemCountBadge: document.getElementById("itemCountBadge"),
-  searchInput: document.getElementById("searchInput"),
+  titlebarDrag: document.getElementById("titlebarDrag"),
+  winControls: document.getElementById("winControls"),
+  winMinBtn: document.getElementById("winMinBtn"),
+  winMaxBtn: document.getElementById("winMaxBtn"),
+  winCloseBtn: document.getElementById("winCloseBtn"),
+
+  sidebarNav: document.getElementById("sidebarNav"),
+  navCountAll: document.getElementById("navCountAll"),
+  navCountVideo: document.getElementById("navCountVideo"),
+  navCountImage: document.getElementById("navCountImage"),
+  navCountLink: document.getElementById("navCountLink"),
+  navCountText: document.getElementById("navCountText"),
+  navCountOutbox: document.getElementById("navCountOutbox"),
+
   syncStatusPill: document.getElementById("syncStatusPill"),
   syncDot: document.getElementById("syncDot"),
   syncStatusText: document.getElementById("syncStatusText"),
+  appVersionText: document.getElementById("appVersionText"),
+
+  stageTitle: document.getElementById("stageTitle"),
+  itemCountBadge: document.getElementById("itemCountBadge"),
+  searchInput: document.getElementById("searchInput"),
   syncNowBtn: document.getElementById("syncNowBtn"),
   sendToPhoneBtn: document.getElementById("sendToPhoneBtn"),
   openDropDirBtn: document.getElementById("openDropDirBtn"),
   pairQrBtn: document.getElementById("pairQrBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
-  categoryTabs: document.getElementById("categoryTabs"),
-  dropDirHint: document.getElementById("dropDirHint"),
 
   setupBanner: document.getElementById("setupBanner"),
   openSettingsFromBannerBtn: document.getElementById("openSettingsFromBannerBtn"),
+
+  overviewView: document.getElementById("overviewView"),
+  collectionView: document.getElementById("collectionView"),
+  heroSendBtn: document.getElementById("heroSendBtn"),
+  heroPairBtn: document.getElementById("heroPairBtn"),
+
+  statusCloudCard: document.getElementById("statusCloudCard"),
+  statusCloudBadge: document.getElementById("statusCloudBadge"),
+  statusCloudValue: document.getElementById("statusCloudValue"),
+  statusCloudMeta: document.getElementById("statusCloudMeta"),
+
+  statusDropDirCard: document.getElementById("statusDropDirCard"),
+  statusDropDirValue: document.getElementById("statusDropDirValue"),
+  statusDropDirMeta: document.getElementById("statusDropDirMeta"),
+
+  statusFfmpegBadge: document.getElementById("statusFfmpegBadge"),
+  statusFfmpegValue: document.getElementById("statusFfmpegValue"),
+  statusFfmpegMeta: document.getElementById("statusFfmpegMeta"),
+
+  statusLoopbackCard: document.getElementById("statusLoopbackCard"),
+  statusLoopbackBadge: document.getElementById("statusLoopbackBadge"),
+  statusLoopbackMeta: document.getElementById("statusLoopbackMeta"),
+
+  recentCountHint: document.getElementById("recentCountHint"),
+  recentViewAllBtn: document.getElementById("recentViewAllBtn"),
+  recentGrid: document.getElementById("recentGrid"),
+  recentEmpty: document.getElementById("recentEmpty"),
+  recentPairBtn: document.getElementById("recentPairBtn"),
+
   cardsGrid: document.getElementById("cardsGrid"),
   emptyState: document.getElementById("emptyState"),
   emptyTitle: document.getElementById("emptyTitle"),
@@ -184,6 +241,14 @@ function formatTime(ms) {
   return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`;
 }
 
+function tailFolderLabel(dirPath) {
+  const clean = String(dirPath || "").replace(/[\\/]+$/, "");
+  if (!clean) return "手机直传\\";
+  const parts = clean.split(/[\\/]/).filter(Boolean);
+  const last = parts[parts.length - 1] || clean;
+  return `${last}\\`;
+}
+
 function isHeicImage(item) {
   const nameOrPath = String(item.local_path || item.original_filename || "");
   const mime = String(item.mime_type || "").toLowerCase();
@@ -264,47 +329,219 @@ async function apiJson(url, options = {}) {
   return data;
 }
 
+/* ==========================================================================
+   Tauri v2 Frameless Window Controls (Hidden in regular browser)
+   ========================================================================== */
+
+function getTauriWindow() {
+  const tauriWin = window.__TAURI__?.window;
+  if (!tauriWin) return null;
+  if (typeof tauriWin.getCurrentWindow === "function") {
+    try {
+      return tauriWin.getCurrentWindow();
+    } catch {
+      return null;
+    }
+  }
+  if (tauriWin.appWindow) {
+    return tauriWin.appWindow;
+  }
+  return null;
+}
+
+function initWindowControls() {
+  const appWindow = getTauriWindow();
+  if (!appWindow || !els.winControls) {
+    return;
+  }
+
+  els.winControls.hidden = false;
+
+  els.winMinBtn?.addEventListener("click", () => {
+    void Promise.resolve(appWindow.minimize?.()).catch(() => {});
+  });
+
+  els.winMaxBtn?.addEventListener("click", () => {
+    void Promise.resolve(appWindow.toggleMaximize?.()).catch(() => {});
+  });
+
+  els.winCloseBtn?.addEventListener("click", () => {
+    const hidePromise =
+      typeof appWindow.hide === "function"
+        ? appWindow.hide()
+        : appWindow.close?.();
+    void Promise.resolve(hidePromise).catch(() => {});
+  });
+
+  els.titlebarDrag?.addEventListener("dblclick", (evt) => {
+    if (evt.target.closest("button")) return;
+    void Promise.resolve(appWindow.toggleMaximize?.()).catch(() => {});
+  });
+}
+
+/* ==========================================================================
+   Status, Sidebar Badges & Overview Dashboard Rendering
+   ========================================================================== */
+
+function isCloudConfigured() {
+  if (state.settings !== null) {
+    return Boolean(state.settings.configured);
+  }
+  if (state.health !== null && typeof state.health.cloudConfigured === "boolean") {
+    return state.health.cloudConfigured;
+  }
+  if (state.syncStatus) {
+    return Boolean(state.syncStatus.configured);
+  }
+  return true;
+}
+
 function updateSetupBanner() {
   if (!els.setupBanner) return;
-  const configured =
-    state.settings !== null
-      ? Boolean(state.settings.configured)
-      : state.syncStatus
-        ? Boolean(state.syncStatus.configured)
-        : true;
-  els.setupBanner.hidden = configured;
+  els.setupBanner.hidden = isCloudConfigured();
+}
+
+function setNavBadge(el, count) {
+  if (!el) return;
+  const n = Math.max(0, Number(count) || 0);
+  el.textContent = String(n);
+  el.hidden = n <= 0;
+}
+
+function updateSidebarCounts() {
+  let video = 0;
+  let image = 0;
+  let link = 0;
+  let text = 0;
+
+  for (const item of state.allItems) {
+    if (item.kind === "video") video += 1;
+    else if (item.kind === "image") image += 1;
+    else if (item.kind === "link") link += 1;
+    else text += 1;
+  }
+
+  const totalCount = Math.max(
+    state.allItems.length,
+    Number(state.health?.itemCount || 0),
+  );
+  const pendingOutbox = (Array.isArray(state.outboxItems) ? state.outboxItems : []).filter(
+    (item) => item?.status !== "synced",
+  ).length;
+
+  setNavBadge(els.navCountAll, totalCount);
+  setNavBadge(els.navCountVideo, video);
+  setNavBadge(els.navCountImage, image);
+  setNavBadge(els.navCountLink, link);
+  setNavBadge(els.navCountText, text);
+  setNavBadge(els.navCountOutbox, pendingOutbox);
+}
+
+function updateOverviewStatusCards() {
+  const s = state.syncStatus;
+  const h = state.health;
+  const configured = isCloudConfigured();
+
+  // 1. 云端中转
+  const apiHost = safeHostFromUrl(state.settings?.apiUrl || "");
+  if (!configured) {
+    els.statusCloudBadge.dataset.tone = "warn";
+    els.statusCloudBadge.textContent = "未配置";
+    els.statusCloudValue.textContent = "点击配置中转站";
+    els.statusCloudMeta.textContent = "填入地址与口令后即可自动双向同步";
+  } else if (s?.lastError) {
+    els.statusCloudBadge.dataset.tone = "error";
+    els.statusCloudBadge.textContent = "同步异常";
+    els.statusCloudValue.textContent = apiHost || "云端服务";
+    els.statusCloudMeta.textContent = s.lastError;
+  } else {
+    els.statusCloudBadge.dataset.tone = "ok";
+    els.statusCloudBadge.textContent = s?.running ? "同步中" : "已连通";
+    els.statusCloudValue.textContent = apiHost || "云端已就绪";
+    els.statusCloudMeta.textContent = s?.lastSuccessAt
+      ? `最近成功：${formatTime(s.lastSuccessAt)}`
+      : "5 秒自动轮询 · 点击调整设置";
+  }
+
+  // 2. 桌面落盘目录
+  const dropDir = state.dropDir || h?.dropDir || state.settings?.dropDir || "";
+  els.statusDropDirValue.textContent = tailFolderLabel(dropDir);
+  els.statusDropDirMeta.textContent = dropDir || "桌面\\手机直传";
+  els.statusDropDirCard.title = dropDir ? `打开目录：${dropDir}` : "打开桌面落盘目录";
+
+  // 3. 媒体引擎
+  if (h && typeof h.ffmpegReady === "boolean") {
+    if (h.ffmpegReady) {
+      els.statusFfmpegBadge.dataset.tone = "ok";
+      els.statusFfmpegBadge.textContent = "ffmpeg 就绪";
+      els.statusFfmpegValue.textContent = "封面与预览已启用";
+      els.statusFfmpegMeta.textContent = "自动提取视频首帧与 HEIC 预览图";
+    } else {
+      els.statusFfmpegBadge.dataset.tone = "warn";
+      els.statusFfmpegBadge.textContent = "未安装";
+      els.statusFfmpegValue.textContent = "未检测到 ffmpeg";
+      els.statusFfmpegMeta.textContent = "原图与原视频无损收发不受影响";
+    }
+  }
+
+  // 4. 本地回环服务
+  const itemCount =
+    typeof h?.itemCount === "number"
+      ? Math.max(h.itemCount, state.allItems.length)
+      : state.allItems.length;
+  const pendingOutbox = (Array.isArray(state.outboxItems) ? state.outboxItems : []).filter(
+    (item) => item?.status !== "synced",
+  ).length;
+
+  if (state.sseConnected || h?.ok) {
+    els.statusLoopbackBadge.dataset.tone = "ok";
+    els.statusLoopbackBadge.textContent = "运行中";
+  } else {
+    els.statusLoopbackBadge.dataset.tone = "warn";
+    els.statusLoopbackBadge.textContent = "重连中";
+  }
+  els.statusLoopbackMeta.textContent =
+    pendingOutbox > 0
+      ? `已收 ${itemCount} 条 · 待手机取走 ${pendingOutbox} 条`
+      : `已收 ${itemCount} 条 · 点击查看全部`;
 }
 
 function updateSyncIndicator() {
   const s = state.syncStatus;
-  if (state.dropDir) {
-    els.dropDirHint.textContent = state.dropDir;
-    els.dropDirHint.title = `本地落盘目录：${state.dropDir}`;
+  const configured = isCloudConfigured();
+
+  if (state.health?.version && els.appVersionText) {
+    els.appVersionText.textContent = `v${state.health.version}`;
   }
 
   updateSetupBanner();
+  updateOverviewStatusCards();
 
   if (!s) {
     els.syncDot.dataset.state = state.sseConnected ? "ok" : "idle";
-    els.syncStatusText.textContent = state.sseConnected ? "实时已连接" : "连接中…";
+    els.syncStatusText.textContent = state.sseConnected
+      ? configured
+        ? "服务就绪 · 云端已同步"
+        : "服务就绪 · 未配置云端"
+      : "连接本地服务…";
     return;
   }
 
   if (s.running) {
     els.syncDot.dataset.state = "syncing";
-    els.syncStatusText.textContent = "正在同步…";
-  } else if (!s.configured) {
+    els.syncStatusText.textContent = "正在同步云端…";
+  } else if (!configured) {
     els.syncDot.dataset.state = "warn";
-    els.syncStatusText.textContent = "待配置口令";
+    els.syncStatusText.textContent = "服务就绪 · 待配置云端";
   } else if (s.lastError) {
     els.syncDot.dataset.state = "error";
-    els.syncStatusText.textContent = "同步异常";
+    els.syncStatusText.textContent = "云端同步异常";
   } else if (!state.sseConnected) {
     els.syncDot.dataset.state = "warn";
-    els.syncStatusText.textContent = "重连中…";
+    els.syncStatusText.textContent = "本地服务重连中…";
   } else {
     els.syncDot.dataset.state = "ok";
-    els.syncStatusText.textContent = "实时同步中";
+    els.syncStatusText.textContent = "服务就绪 · 云端已同步";
   }
 
   const parts = [];
@@ -340,14 +577,27 @@ function stopPairCountdown() {
   }
 }
 
+function mountQrSvg(container, svgMarkup) {
+  container.replaceChildren();
+  if (!svgMarkup) return;
+  const doc = new DOMParser().parseFromString(svgMarkup, "image/svg+xml");
+  const svgEl = doc.documentElement;
+  if (svgEl && svgEl.nodeName.toLowerCase() === "svg") {
+    container.appendChild(document.importNode(svgEl, true));
+  }
+}
+
 function renderPairQr() {
   const data = state.pairData;
   if (!data) {
-    els.pairQrContainer.innerHTML = "";
+    els.pairQrContainer.replaceChildren();
     return;
   }
   const targetUrl = state.pairMode === "apk" ? data.apkUrl : data.webUrl;
-  els.pairQrContainer.innerHTML = generateQrSvg(targetUrl, { size: 240, margin: 4 });
+  mountQrSvg(
+    els.pairQrContainer,
+    generateQrSvg(targetUrl, { size: 240, margin: 4 }),
+  );
   els.pairModeWebBtn.setAttribute("aria-selected", String(state.pairMode === "web"));
   els.pairModeApkBtn.setAttribute("aria-selected", String(state.pairMode === "apk"));
   els.pairModeHint.textContent =
@@ -380,7 +630,7 @@ async function fetchAndRenderPairCode() {
   stopPairCountdown();
   setPairAlert("");
   state.pairData = null;
-  els.pairQrContainer.innerHTML = "";
+  els.pairQrContainer.replaceChildren();
   els.pairQrStage.dataset.expired = "false";
   els.pairQrOverlay.hidden = true;
   els.pairCountdownText.dataset.state = "active";
@@ -430,6 +680,20 @@ function setSettingsAlert(message = "", tone = "info") {
   els.settingsStatusAlert.hidden = false;
 }
 
+async function loadHealth() {
+  try {
+    const data = await apiJson("/api/local/health");
+    state.health = data;
+    if (data.status) state.syncStatus = data.status;
+    if (data.dropDir) state.dropDir = data.dropDir;
+    updateSyncIndicator();
+    updateSidebarCounts();
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 async function loadSettings() {
   try {
     const data = await apiJson("/api/local/settings");
@@ -465,8 +729,25 @@ async function openSettingsDialog() {
   els.settingsDialog.showModal();
 }
 
+/* ==========================================================================
+   Item Filtering, Sorting & Safe DOM Card Builders (Zero innerHTML)
+   ========================================================================== */
+
+function activeKindFilter() {
+  if (
+    state.activeView === "video" ||
+    state.activeView === "image" ||
+    state.activeView === "link" ||
+    state.activeView === "text"
+  ) {
+    return state.activeView;
+  }
+  return "";
+}
+
 function matchesFilter(item) {
-  if (state.kind && item.kind !== state.kind) {
+  const kind = activeKindFilter();
+  if (kind && item.kind !== kind) {
     return false;
   }
   const q = state.q.trim().toLowerCase();
@@ -503,6 +784,26 @@ function makeButton(label, className, onClick) {
   btn.textContent = label;
   btn.addEventListener("click", onClick);
   return btn;
+}
+
+function createPlayGlyph({ corner = false } = {}) {
+  const wrap = document.createElement("span");
+  wrap.className = corner ? "play-glyph play-glyph--corner" : "play-glyph";
+  wrap.setAttribute("aria-hidden", "true");
+
+  const svgNs = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNs, "svg");
+  svg.setAttribute("width", corner ? "14" : "18");
+  svg.setAttribute("height", corner ? "14" : "18");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "currentColor");
+
+  const pathEl = document.createElementNS(svgNs, "path");
+  pathEl.setAttribute("d", "M8 5.5v13l11-6.5-11-6.5Z");
+  svg.appendChild(pathEl);
+
+  wrap.appendChild(svg);
+  return wrap;
 }
 
 function createEditorialPoster(item, { badgeLabel, statusLabel, footnote } = {}) {
@@ -544,6 +845,174 @@ function createEditorialPoster(item, { badgeLabel, statusLabel, footnote } = {})
   return poster;
 }
 
+function openItemDetail(item) {
+  if (!item) return;
+  if (item.kind === "video") {
+    openVideoDialog(item);
+  } else if (item.kind === "image") {
+    openImageDialog(item);
+  } else if (item.kind === "text") {
+    openTextDialog(item);
+  } else {
+    void handleOpenExternal(item);
+  }
+}
+
+function renderRecentCard(item) {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "recent-card";
+  card.dataset.kind = item.kind;
+  card.dataset.id = item.id;
+  card.addEventListener("click", () => openItemDetail(item));
+
+  const cover = document.createElement("div");
+  cover.className = "recent-card-cover";
+
+  const platformLabel =
+    item.kind === "link"
+      ? PLATFORM_LABELS[item.platform] || "网页链接"
+      : item.kind === "video"
+        ? "纯视频"
+        : item.kind === "image"
+          ? isHeicImage(item)
+            ? "HEIC 原图"
+            : "原图"
+          : "文本便签";
+
+  if (item.kind === "image" && (!isHeicImage(item) || Boolean(item.preview_path))) {
+    const img = document.createElement("img");
+    img.className = "card-cover-img";
+    img.loading = "lazy";
+    img.src = mediaUrlFor(item, {
+      preview: isHeicImage(item) && Boolean(item.preview_path),
+    });
+    img.alt = displayTitle(item);
+    img.addEventListener("error", () => {
+      cover.replaceChildren(
+        createEditorialPoster(item, {
+          badgeLabel: platformLabel,
+          footnote: formatBytes(item.file_size),
+        }),
+      );
+    });
+    cover.appendChild(img);
+  } else if ((item.kind === "link" || item.kind === "video") && item.cover_path) {
+    const img = document.createElement("img");
+    img.className = "card-cover-img";
+    img.loading = "lazy";
+    img.src = coverUrlFor(item);
+    img.alt = displayTitle(item);
+    img.addEventListener("error", () => {
+      cover.replaceChildren(
+        createEditorialPoster(item, {
+          badgeLabel: platformLabel,
+          footnote:
+            item.kind === "video"
+              ? formatBytes(item.file_size)
+              : safeHostFromUrl(item.url),
+        }),
+      );
+      if (item.kind === "video") {
+        cover.appendChild(createPlayGlyph({ corner: true }));
+      }
+    });
+    cover.appendChild(img);
+    if (item.kind === "video") {
+      cover.appendChild(createPlayGlyph());
+    }
+  } else {
+    cover.appendChild(
+      createEditorialPoster(item, {
+        badgeLabel: platformLabel,
+        footnote:
+          item.kind === "video" || item.kind === "image"
+            ? formatBytes(item.file_size)
+            : item.kind === "text"
+              ? formatTime(item.created_at)
+              : safeHostFromUrl(item.url),
+      }),
+    );
+    if (item.kind === "video") {
+      cover.appendChild(createPlayGlyph({ corner: true }));
+    }
+  }
+
+  card.appendChild(cover);
+
+  const body = document.createElement("div");
+  body.className = "recent-card-body";
+
+  const top = document.createElement("div");
+  top.className = "recent-card-top";
+
+  const badge = document.createElement("span");
+  badge.className = item.kind === "link" ? "platform-badge" : "meta-tag";
+  if (item.kind === "link") {
+    badge.dataset.platform = item.platform || "web";
+  }
+  badge.textContent = platformLabel;
+  top.appendChild(badge);
+
+  const timeEl = document.createElement("span");
+  timeEl.className = "recent-card-meta tabular";
+  timeEl.textContent = formatTime(item.created_at);
+  top.appendChild(timeEl);
+
+  body.appendChild(top);
+
+  const titleEl = document.createElement("p");
+  titleEl.className = "recent-card-title";
+  titleEl.textContent = displayTitle(item);
+  body.appendChild(titleEl);
+
+  const metaParts = [];
+  if (item.author) metaParts.push(item.author);
+  if (item.file_size > 0) metaParts.push(formatBytes(item.file_size));
+  if (item.kind === "video" && item.duration_sec > 0) {
+    metaParts.push(formatDuration(item.duration_sec));
+  }
+  if (item.kind === "link" && !item.author) {
+    const host = safeHostFromUrl(item.url);
+    if (host) metaParts.push(host);
+  }
+  if (metaParts.length > 0) {
+    const metaEl = document.createElement("span");
+    metaEl.className = "recent-card-meta tabular";
+    metaEl.textContent = metaParts.join(" · ");
+    body.appendChild(metaEl);
+  }
+
+  card.appendChild(body);
+  return card;
+}
+
+function renderOverview() {
+  updateOverviewStatusCards();
+  const recent = state.allItems.slice(0, 6);
+  els.recentGrid.replaceChildren();
+
+  if (recent.length === 0) {
+    els.recentGrid.hidden = true;
+    els.recentEmpty.hidden = false;
+    els.recentCountHint.textContent = "暂无记录";
+    return;
+  }
+
+  els.recentEmpty.hidden = true;
+  els.recentGrid.hidden = false;
+  els.recentCountHint.textContent =
+    state.allItems.length > 6
+      ? `展示最新 6 条（共 ${state.allItems.length} 条）`
+      : `共 ${recent.length} 条`;
+
+  const frag = document.createDocumentFragment();
+  for (const item of recent) {
+    frag.appendChild(renderRecentCard(item));
+  }
+  els.recentGrid.appendChild(frag);
+}
+
 function renderLinkCard(item) {
   const card = document.createElement("article");
   card.className = "drop-card";
@@ -568,8 +1037,7 @@ function renderLinkCard(item) {
     img.src = coverUrlFor(item);
     img.alt = displayTitle(item);
     img.addEventListener("error", () => {
-      frame.innerHTML = "";
-      frame.appendChild(
+      frame.replaceChildren(
         createEditorialPoster(item, {
           badgeLabel: platformLabel,
           statusLabel: "封面暂不可用",
@@ -705,27 +1173,27 @@ function renderVideoCard(item) {
     img.src = coverUrlFor(item);
     img.alt = displayTitle(item);
     img.addEventListener("error", () => {
-      frame.innerHTML = "";
-      frame.appendChild(
+      frame.replaceChildren(
         createEditorialPoster(item, {
           badgeLabel: "纯视频",
-          footnote: formatBytes(item.file_size),
+          footnote: "",
         }),
+        createPlayGlyph({ corner: true }),
       );
-      frame.appendChild(createPlayGlyph());
+      frame.appendChild(bottomBadges);
     });
     frame.appendChild(img);
+    frame.appendChild(createPlayGlyph());
   } else {
     frame.appendChild(
       createEditorialPoster(item, {
         badgeLabel: "纯视频",
         statusLabel: item.enrich_status === "pending" ? "提取首帧中…" : "",
-        footnote: formatBytes(item.file_size),
+        footnote: "",
       }),
     );
+    frame.appendChild(createPlayGlyph({ corner: true }));
   }
-
-  frame.appendChild(createPlayGlyph());
 
   const bottomBadges = document.createElement("div");
   bottomBadges.className = "poster-overlay-bottom tabular";
@@ -801,15 +1269,6 @@ function renderVideoCard(item) {
   return card;
 }
 
-function createPlayGlyph() {
-  const wrap = document.createElement("span");
-  wrap.className = "play-glyph";
-  wrap.setAttribute("aria-hidden", "true");
-  wrap.innerHTML =
-    '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>';
-  return wrap;
-}
-
 function renderImageCard(item) {
   const card = document.createElement("article");
   card.className = "drop-card";
@@ -835,8 +1294,7 @@ function renderImageCard(item) {
     img.src = mediaUrlFor(item, { preview: heic && Boolean(item.preview_path) });
     img.alt = displayTitle(item);
     img.addEventListener("error", () => {
-      frame.innerHTML = "";
-      frame.appendChild(
+      frame.replaceChildren(
         createEditorialPoster(item, {
           badgeLabel: heic ? "HEIC 原图" : "原图",
           statusLabel: "点击看大图或系统查看",
@@ -972,49 +1430,6 @@ function renderTextCard(item) {
 
   return card;
 }
-
-function renderGrid() {
-  if (state.kind === "outbox") {
-    renderOutboxGrid();
-    return;
-  }
-  const visible = state.items.filter(matchesFilter);
-  els.itemCountBadge.textContent = `${visible.length} 条`;
-  els.cardsGrid.replaceChildren();
-
-  if (visible.length === 0) {
-    els.cardsGrid.hidden = true;
-    els.emptyState.hidden = false;
-    if (state.q.trim() || state.kind) {
-      els.emptyTitle.textContent = "没有匹配的条目";
-      els.emptyDesc.textContent = "试试切换分类胶囊或清空搜索关键词。";
-    } else {
-      els.emptyTitle.textContent = "还没有收到内容";
-      els.emptyDesc.textContent =
-        "在手机 PWA 发送链接、照片或视频后，电脑将在数秒内自动无损落盘并出现在这里。";
-    }
-    return;
-  }
-
-  els.emptyState.hidden = true;
-  els.cardsGrid.hidden = false;
-
-  const frag = document.createDocumentFragment();
-  for (const item of visible) {
-    if (item.kind === "link") {
-      frag.appendChild(renderLinkCard(item));
-    } else if (item.kind === "video") {
-      frag.appendChild(renderVideoCard(item));
-    } else if (item.kind === "image") {
-      frag.appendChild(renderImageCard(item));
-    } else {
-      frag.appendChild(renderTextCard(item));
-    }
-  }
-  els.cardsGrid.appendChild(frag);
-}
-
-const MAX_UPLOAD_BYTES = 262144000;
 
 function outboxKindLabel(item) {
   switch (item?.kind) {
@@ -1156,7 +1571,7 @@ function renderOutboxGrid() {
     els.emptyState.hidden = false;
     els.emptyTitle.textContent = q ? "没有匹配的发往手机记录" : "还没有发往手机的内容";
     els.emptyDesc.textContent =
-      "点击顶栏「发给手机」、拖拽文件到窗口或直接 Ctrl+V 粘贴截图/文字即可发送到手机。";
+      "点击右上角「发给手机」、拖拽文件到窗口或直接 Ctrl+V 粘贴截图/文字即可发送到手机。";
     return;
   }
 
@@ -1241,12 +1656,96 @@ function renderOutboxGrid() {
   els.cardsGrid.appendChild(frag);
 }
 
+function renderActiveView() {
+  els.stageTitle.textContent = VIEW_TITLES[state.activeView] || "桌面直传";
+  updateSidebarCounts();
+
+  for (const btn of els.sidebarNav.querySelectorAll(".nav-item[data-view]")) {
+    if (btn.dataset.view === state.activeView) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
+  }
+
+  if (state.activeView === "overview") {
+    els.overviewView.hidden = false;
+    els.collectionView.hidden = true;
+    const totalCount = Math.max(
+      state.allItems.length,
+      Number(state.health?.itemCount || 0),
+    );
+    els.itemCountBadge.textContent = `${totalCount} 条`;
+    renderOverview();
+    return;
+  }
+
+  els.overviewView.hidden = true;
+  els.collectionView.hidden = false;
+
+  if (state.activeView === "outbox") {
+    renderOutboxGrid();
+    return;
+  }
+
+  const visible = state.allItems.filter(matchesFilter);
+  els.itemCountBadge.textContent = `${visible.length} 条`;
+  els.cardsGrid.replaceChildren();
+
+  if (visible.length === 0) {
+    els.cardsGrid.hidden = true;
+    els.emptyState.hidden = false;
+    if (state.q.trim() || activeKindFilter()) {
+      els.emptyTitle.textContent = "没有匹配的条目";
+      els.emptyDesc.textContent = "试试切换左侧分类或清空搜索关键词。";
+    } else {
+      els.emptyTitle.textContent = "还没有收到内容";
+      els.emptyDesc.textContent =
+        "在手机 PWA 发送链接、照片或视频后，电脑将在数秒内自动无损落盘并出现在这里。";
+    }
+    return;
+  }
+
+  els.emptyState.hidden = true;
+  els.cardsGrid.hidden = false;
+
+  const frag = document.createDocumentFragment();
+  for (const item of visible) {
+    if (item.kind === "link") {
+      frag.appendChild(renderLinkCard(item));
+    } else if (item.kind === "video") {
+      frag.appendChild(renderVideoCard(item));
+    } else if (item.kind === "image") {
+      frag.appendChild(renderImageCard(item));
+    } else {
+      frag.appendChild(renderTextCard(item));
+    }
+  }
+  els.cardsGrid.appendChild(frag);
+}
+
+function setActiveView(nextView) {
+  if (!nextView || !Object.hasOwn(VIEW_TITLES, nextView)) return;
+  if (nextView === state.activeView) return;
+  state.activeView = nextView;
+  renderActiveView();
+  if (nextView === "outbox") {
+    void loadOutbox().catch((err) => showToast(err?.message || "加载发件箱失败"));
+  }
+}
+
+/* ==========================================================================
+   Data Loading & Outbox / Send-to-Phone Operations
+   ========================================================================== */
+
 async function loadOutbox() {
   const data = await apiJson("/api/local/outbox");
   state.outboxItems = Array.isArray(data?.items) ? data.items : [];
   renderOutboxList();
-  if (state.kind === "outbox") {
-    renderGrid();
+  updateSidebarCounts();
+  updateOverviewStatusCards();
+  if (state.activeView === "outbox") {
+    renderActiveView();
   }
   return state.outboxItems;
 }
@@ -1363,44 +1862,55 @@ function openSendDialog() {
 }
 
 async function loadItems() {
-  if (state.kind === "outbox") {
-    await loadOutbox();
-    return;
-  }
-  const params = new URLSearchParams();
-  if (state.kind) params.set("kind", state.kind);
-  if (state.q.trim()) params.set("q", state.q.trim());
-
-  const queryStr = params.toString();
-  const data = await apiJson(
-    queryStr ? `/api/local/items?${queryStr}` : "/api/local/items",
-  );
-  state.items = Array.isArray(data.items) ? data.items : [];
-  sortItemsInPlace(state.items);
+  const data = await apiJson("/api/local/items?limit=1000");
+  state.allItems = Array.isArray(data.items) ? data.items : [];
+  sortItemsInPlace(state.allItems);
   state.syncStatus = data.status || state.syncStatus;
   if (data.dropDir) state.dropDir = data.dropDir;
+  if (state.health) {
+    state.health.itemCount = Math.max(
+      Number(state.health.itemCount || 0),
+      state.allItems.length,
+    );
+  }
   updateSyncIndicator();
-  renderGrid();
+  renderActiveView();
 }
 
 function upsertLocalItem(item) {
   if (!item || !item.id) return;
-  const idx = state.items.findIndex((x) => x.id === item.id);
+  const idx = state.allItems.findIndex((x) => x.id === item.id);
   if (idx >= 0) {
-    state.items[idx] = item;
+    state.allItems[idx] = item;
   } else {
-    state.items.unshift(item);
+    state.allItems.unshift(item);
+    if (state.health && typeof state.health.itemCount === "number") {
+      state.health.itemCount += 1;
+    }
   }
   state.coverVersions.set(item.id, Date.now());
-  sortItemsInPlace(state.items);
-  renderGrid();
+  sortItemsInPlace(state.allItems);
+  updateOverviewStatusCards();
+  renderActiveView();
 }
 
 function removeLocalItem(id) {
-  const before = state.items.length;
-  state.items = state.items.filter((x) => x.id !== id);
-  if (state.items.length !== before) {
-    renderGrid();
+  const before = state.allItems.length;
+  state.allItems = state.allItems.filter((x) => x.id !== id);
+  if (state.allItems.length !== before) {
+    if (state.health && typeof state.health.itemCount === "number") {
+      state.health.itemCount = Math.max(0, state.health.itemCount - 1);
+    }
+    updateOverviewStatusCards();
+    renderActiveView();
+  }
+}
+
+async function handleOpenDropDir() {
+  try {
+    await apiJson("/api/local/open-drop-dir", { method: "POST" });
+  } catch (err) {
+    showToast(err.message || "无法打开桌面文件夹");
   }
 }
 
@@ -1537,7 +2047,7 @@ function connectSse() {
     const wasDisconnected = !state.sseConnected;
     state.sseConnected = true;
     updateSyncIndicator();
-    if (wasDisconnected && state.items.length > 0) {
+    if (wasDisconnected && state.allItems.length > 0) {
       void loadItems().catch(() => {});
     }
   };
@@ -1595,9 +2105,7 @@ function connectSse() {
   });
 
   eventSource.addEventListener("outbox:updated", () => {
-    if (els.sendDialog.open || state.kind === "outbox") {
-      void loadOutbox().catch(() => {});
-    }
+    void loadOutbox().catch(() => {});
   });
 
   eventSource.addEventListener("outbox:progress", (evt) => {
@@ -1613,18 +2121,39 @@ function connectSse() {
   });
 }
 
-function bindEvents() {
-  // Category filter pills
-  els.categoryTabs.addEventListener("click", (evt) => {
-    const btn = evt.target.closest(".cat-pill");
-    if (!btn) return;
-    const nextKind = btn.dataset.kind ?? "";
-    if (nextKind === state.kind) return;
-    state.kind = nextKind;
-    for (const pill of els.categoryTabs.querySelectorAll(".cat-pill")) {
-      pill.setAttribute("aria-selected", String(pill === btn));
+async function triggerSyncNow() {
+  els.syncNowBtn.disabled = true;
+  try {
+    const data = await apiJson("/api/local/sync-now", { method: "POST" });
+    if (data.status) {
+      state.syncStatus = data.status;
+      updateSyncIndicator();
     }
-    void loadItems().catch((err) => showToast(err.message));
+    const count = Array.isArray(data?.result?.synced)
+      ? data.result.synced.length
+      : 0;
+    if (data?.result?.reason === "unconfigured") {
+      showToast("尚未配置连接信息，请先在设置中填写访问口令");
+      void openSettingsDialog();
+    } else if (data?.result?.ok === false) {
+      showToast(data?.result?.error || "同步失败");
+    } else {
+      showToast(count > 0 ? `已拉取 ${count} 条新内容` : "云端暂无待拉取内容");
+    }
+    await Promise.all([loadHealth(), loadItems()]);
+  } catch (err) {
+    showToast(err.message || "立即同步失败");
+  } finally {
+    els.syncNowBtn.disabled = false;
+  }
+}
+
+function bindEvents() {
+  // Left Sidebar View Navigation
+  els.sidebarNav.addEventListener("click", (evt) => {
+    const btn = evt.target.closest(".nav-item[data-view]");
+    if (!btn) return;
+    setActiveView(btn.dataset.view);
   });
 
   // Search box with debounce + `/` shortcut
@@ -1632,8 +2161,11 @@ function bindEvents() {
     state.q = els.searchInput.value;
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
-      void loadItems().catch(() => {});
-    }, 180);
+      if (state.q.trim() && state.activeView === "overview") {
+        state.activeView = "all";
+      }
+      renderActiveView();
+    }, 140);
   });
 
   document.addEventListener("keydown", (evt) => {
@@ -1650,44 +2182,29 @@ function bindEvents() {
     }
   });
 
-  // Topbar actions
-  els.syncNowBtn.addEventListener("click", async () => {
-    els.syncNowBtn.disabled = true;
-    try {
-      const data = await apiJson("/api/local/sync-now", { method: "POST" });
-      if (data.status) {
-        state.syncStatus = data.status;
-        updateSyncIndicator();
-      }
-      const count = Array.isArray(data?.result?.synced)
-        ? data.result.synced.length
-        : 0;
-      if (data?.result?.reason === "unconfigured") {
-        showToast("尚未配置连接信息，请先在设置中填写访问口令");
-        void openSettingsDialog();
-      } else if (data?.result?.ok === false) {
-        showToast(data?.result?.error || "同步失败");
-      } else {
-        showToast(count > 0 ? `已拉取 ${count} 条新内容` : "云端暂无待拉取内容");
-      }
-      await loadItems();
-    } catch (err) {
-      showToast(err.message || "立即同步失败");
-    } finally {
-      els.syncNowBtn.disabled = false;
+  // Primary Actions (Topbar, Sidebar, Overview)
+  els.syncNowBtn.addEventListener("click", () => void triggerSyncNow());
+  els.syncStatusPill.addEventListener("click", () => {
+    if (!isCloudConfigured()) {
+      void openSettingsDialog();
+    } else {
+      void triggerSyncNow();
     }
   });
 
-  els.openDropDirBtn.addEventListener("click", async () => {
-    try {
-      await apiJson("/api/local/open-drop-dir", { method: "POST" });
-    } catch (err) {
-      showToast(err.message || "无法打开桌面文件夹");
-    }
-  });
+  els.openDropDirBtn.addEventListener("click", () => void handleOpenDropDir());
+  els.statusDropDirCard.addEventListener("click", () => void handleOpenDropDir());
+  els.statusCloudCard.addEventListener("click", () => void openSettingsDialog());
+  els.statusLoopbackCard.addEventListener("click", () => setActiveView("all"));
+  els.recentViewAllBtn.addEventListener("click", () => setActiveView("all"));
 
   els.pairQrBtn.addEventListener("click", openPairDialog);
+  els.heroPairBtn.addEventListener("click", openPairDialog);
+  els.recentPairBtn.addEventListener("click", openPairDialog);
+
   els.sendToPhoneBtn.addEventListener("click", openSendDialog);
+  els.heroSendBtn.addEventListener("click", openSendDialog);
+
   els.settingsBtn.addEventListener("click", () => void openSettingsDialog());
   els.openSettingsFromBannerBtn.addEventListener("click", () =>
     void openSettingsDialog(),
@@ -1818,7 +2335,7 @@ function bindEvents() {
   els.pairDialog.addEventListener("close", () => {
     stopPairCountdown();
     state.pairData = null;
-    els.pairQrContainer.innerHTML = "";
+    els.pairQrContainer.replaceChildren();
   });
   els.pairModeWebBtn.addEventListener("click", () => {
     if (state.pairMode === "web") return;
@@ -1877,8 +2394,8 @@ function bindEvents() {
           state.dropDir = data.settings.dropDir;
         }
       }
-      updateSyncIndicator();
-      await loadItems();
+      await Promise.all([loadHealth(), loadItems()]);
+      void loadOutbox().catch(() => {});
 
       if (data.connected) {
         setSettingsAlert("已保存并成功连接云端服务，已触发立即同步", "success");
@@ -1906,7 +2423,10 @@ function bindEvents() {
     state.pendingCoverItemId = null;
     if (!file || !itemId) return;
 
-    if (!file.type.startsWith("image/") && !/\.(jpg|jpeg|png|webp|gif|bmp|avif)$/i.test(file.name)) {
+    if (
+      !file.type.startsWith("image/") &&
+      !/\.(jpg|jpeg|png|webp|gif|bmp|avif)$/i.test(file.name)
+    ) {
       showToast("请选择图片文件作为封面");
       return;
     }
@@ -2025,10 +2545,15 @@ function bindEvents() {
 }
 
 async function init() {
+  initWindowControls();
   bindEvents();
   connectSse();
+  renderActiveView();
   try {
-    await Promise.all([loadSettings(), loadItems()]);
+    await Promise.all([loadHealth(), loadSettings(), loadItems()]);
+    if (isCloudConfigured()) {
+      void loadOutbox().catch(() => {});
+    }
   } catch (err) {
     showToast(err.message || "加载本地列表失败");
   }

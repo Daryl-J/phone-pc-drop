@@ -158,6 +158,11 @@ test("createDesktopServer binds strictly to 127.0.0.1, rejects 0.0.0.0, and serv
     assert.equal(healthRes.status, 200);
     const healthJson = await healthRes.json();
     assert.equal(healthJson.ok, true);
+    assert.equal(typeof healthJson.version, "string");
+    assert.ok(healthJson.version.length > 0);
+    assert.equal(healthJson.cloudConfigured, true);
+    assert.equal(typeof healthJson.ffmpegReady, "boolean");
+    assert.equal(healthJson.itemCount, 0);
     assert.equal(healthJson.dropDir, h.config.dropDir);
     assert.equal(healthJson.status.syncedCount, 2);
 
@@ -213,6 +218,11 @@ test("createDesktopServer binds strictly to 127.0.0.1, rejects 0.0.0.0, and serv
       searchJson.items.map((x) => x.id),
       ["link-1"],
     );
+
+    const healthAfterRes = await fetch(`${baseUrl}/api/local/health`);
+    assert.equal(healthAfterRes.status, 200);
+    const healthAfterJson = await healthAfterRes.json();
+    assert.equal(healthAfterJson.itemCount, 3);
   } finally {
     await h.cleanup();
   }
