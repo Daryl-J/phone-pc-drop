@@ -1,6 +1,6 @@
 [package]
 name = "desktop-drop"
-version = "1.2.1"
+version = "1.2.2"
 description = "Desktop Drop native Windows desktop shell"
 authors = ["Desktop Drop"]
 edition = "2021"
