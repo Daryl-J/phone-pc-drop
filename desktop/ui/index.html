@@ -3,6 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var cs = localStorage.getItem("dd-color-scheme");
+        if (cs === "light" || cs === "dark") {
+          document.querySelector('meta[name="color-scheme"]').content = cs;
+        }
+        var fs = localStorage.getItem("dd-font-scale");
+        if (fs === "compact" || fs === "default" || fs === "large") {
+          document.documentElement.dataset.fontScale = fs;
+        }
+      } catch (e) {}
+    </script>
     <title>桌面直传</title>
     <link
       rel="icon"
@@ -21,13 +34,13 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
                 <path
                   d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
-                  stroke="#1C1B18"
+                  stroke="currentColor"
                   stroke-width="2.1"
                   stroke-linecap="round"
                 />
                 <path
                   d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
-                  stroke="#C84B31"
+                  stroke="var(--accent)"
                   stroke-width="2.3"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -37,6 +50,33 @@
             <span class="titlebar-name" data-tauri-drag-region>桌面直传</span>
             <span class="titlebar-sub" data-tauri-drag-region>Desktop Drop</span>
           </span>
+        </div>
+
+        <div class="titlebar-tools" aria-label="外观快捷切换">
+          <button
+            id="fontCycleBtn"
+            type="button"
+            class="titlebar-tool-btn tabular"
+            aria-label="切换字体大小"
+            title="切换字体大小（Ctrl + / - / 0）"
+          >
+            <span id="fontCycleLabel">A</span>
+          </button>
+          <button
+            id="themeToggleBtn"
+            type="button"
+            class="titlebar-tool-btn"
+            aria-label="切换浅色或深色主题"
+            title="切换日间 / 黑夜模式（Ctrl+Shift+L）"
+          >
+            <svg class="theme-icon theme-icon--sun" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.9" />
+              <path d="M12 2.5v2.2M12 19.3v2.2M4.7 4.7l1.6 1.6M17.7 17.7l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.7 19.3l1.6-1.6M17.7 6.3l1.6-1.6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+            <svg class="theme-icon theme-icon--moon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M20.2 14.8A8.2 8.2 0 0 1 9.2 3.8a8.2 8.2 0 1 0 11 11Z" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
         </div>
 
         <div id="winControls" class="win-controls" hidden aria-label="窗口控制">
@@ -606,46 +646,90 @@
       </div>
 
       <form id="settingsForm" class="settings-form" novalidate>
-        <div class="settings-field">
-          <label class="settings-label" for="settingsApiUrlInput">云端服务地址</label>
-          <input
-            id="settingsApiUrlInput"
-            class="settings-input"
-            type="url"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="https://drop.your-domain.com"
-          />
-          <span class="settings-help">支持 HTTPS 云端地址（或本地调试 http://127.0.0.1）</span>
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <span class="settings-section-title">外观与阅读体验</span>
+            <span class="settings-section-note">即时生效并记住偏好</span>
+          </div>
+
+          <div class="settings-field">
+            <span class="settings-label">主题模式</span>
+            <div id="themeModeGroup" class="segmented-control" role="radiogroup" aria-label="选择主题模式">
+              <button type="button" class="segmented-btn" role="radio" aria-checked="true" data-theme-mode="system">
+                <span id="themeSystemLabel">跟随系统</span>
+              </button>
+              <button type="button" class="segmented-btn" role="radio" aria-checked="false" data-theme-mode="light">
+                暖白日间
+              </button>
+              <button type="button" class="segmented-btn" role="radio" aria-checked="false" data-theme-mode="dark">
+                暖炭黑夜
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-field">
+            <span class="settings-label">界面字体大小</span>
+            <div id="fontScaleGroup" class="segmented-control" role="radiogroup" aria-label="选择界面字体大小">
+              <button type="button" class="segmented-btn" role="radio" aria-checked="false" data-font-scale="compact">
+                紧凑 92%
+              </button>
+              <button type="button" class="segmented-btn" role="radio" aria-checked="true" data-font-scale="default">
+                标准 100%
+              </button>
+              <button type="button" class="segmented-btn" role="radio" aria-checked="false" data-font-scale="large">
+                舒适大字 112%
+              </button>
+            </div>
+            <span class="settings-help">快捷键：Ctrl + / - / 0 随时缩放，Ctrl + Shift + L 切日夜，Alt + 1~7 切视图</span>
+          </div>
         </div>
 
-        <div class="settings-field">
-          <label class="settings-label" for="settingsApiTokenInput">访问口令（DROP_API_TOKEN）</label>
-          <div class="settings-token-row">
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <span class="settings-section-title">云端连接与存储</span>
+          </div>
+
+          <div class="settings-field">
+            <label class="settings-label" for="settingsApiUrlInput">云端服务地址</label>
             <input
-              id="settingsApiTokenInput"
+              id="settingsApiUrlInput"
               class="settings-input"
-              type="password"
+              type="url"
               autocomplete="off"
               spellcheck="false"
-              placeholder="输入访问口令"
+              placeholder="https://drop.your-domain.com"
             />
-            <button id="settingsToggleTokenBtn" type="button" class="pill-btn">显示</button>
+            <span class="settings-help">支持 HTTPS 云端地址（或本地调试 http://127.0.0.1）</span>
           </div>
-          <span id="settingsTokenHelp" class="settings-help">保存于本机配置目录，不会在界面明文展示</span>
-        </div>
 
-        <div class="settings-field">
-          <label class="settings-label" for="settingsDropDirInput">桌面保存目录</label>
-          <input
-            id="settingsDropDirInput"
-            class="settings-input"
-            type="text"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="C:\Users\你的名字\Desktop\手机直传"
-          />
-          <span class="settings-help">收到媒体后自动存入该目录下的「视频」和「图片」子文件夹</span>
+          <div class="settings-field">
+            <label class="settings-label" for="settingsApiTokenInput">访问口令（DROP_API_TOKEN）</label>
+            <div class="settings-token-row">
+              <input
+                id="settingsApiTokenInput"
+                class="settings-input"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="输入访问口令"
+              />
+              <button id="settingsToggleTokenBtn" type="button" class="pill-btn">显示</button>
+            </div>
+            <span id="settingsTokenHelp" class="settings-help">保存于本机配置目录，不会在界面明文展示</span>
+          </div>
+
+          <div class="settings-field">
+            <label class="settings-label" for="settingsDropDirInput">桌面保存目录</label>
+            <input
+              id="settingsDropDirInput"
+              class="settings-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="C:\Users\你的名字\Desktop\手机直传"
+            />
+            <span class="settings-help">收到媒体后自动存入该目录下的「视频」和「图片」子文件夹</span>
+          </div>
         </div>
 
         <div id="settingsStatusAlert" class="inline-banner" role="status" aria-live="polite" hidden></div>

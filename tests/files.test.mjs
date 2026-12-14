@@ -156,7 +156,8 @@ test("parseEnvFile and loadDesktopConfig handle UTF-8 BOM, quotes, comments, and
     delete process.env.DROP_API_URL;
     process.env.DROP_API_TOKEN = "env-token";
 
-    const cfgFromEnvAndFile = loadDesktopConfig({ envPath });
+    const isolatedDataDir = path.join(tempRoot, "IsolatedData");
+    const cfgFromEnvAndFile = loadDesktopConfig({ envPath, dataDir: isolatedDataDir });
     assert.equal(cfgFromEnvAndFile.apiUrl, "https://from-file.example.com");
     assert.equal(cfgFromEnvAndFile.apiToken, "env-token");
     assert.equal(cfgFromEnvAndFile.port, 45000);
@@ -183,11 +184,11 @@ test("parseEnvFile and loadDesktopConfig handle UTF-8 BOM, quotes, comments, and
     assert.equal(cfgOverrides.pollIntervalMs, 2500);
 
     // Explicit port: 0 (ephemeral test port) must be preserved, while out-of-range/blank fall back to 43821
-    assert.equal(loadDesktopConfig({ envPath, port: 0 }).port, 0);
-    assert.equal(loadDesktopConfig({ envPath, port: 65535 }).port, 65535);
-    assert.equal(loadDesktopConfig({ envPath, port: -1 }).port, 43821);
-    assert.equal(loadDesktopConfig({ envPath, port: 65536 }).port, 43821);
-    assert.equal(loadDesktopConfig({ envPath, port: "   " }).port, 43821);
+    assert.equal(loadDesktopConfig({ envPath, dataDir: isolatedDataDir, port: 0 }).port, 0);
+    assert.equal(loadDesktopConfig({ envPath, dataDir: isolatedDataDir, port: 65535 }).port, 65535);
+    assert.equal(loadDesktopConfig({ envPath, dataDir: isolatedDataDir, port: -1 }).port, 43821);
+    assert.equal(loadDesktopConfig({ envPath, dataDir: isolatedDataDir, port: 65536 }).port, 43821);
+    assert.equal(loadDesktopConfig({ envPath, dataDir: isolatedDataDir, port: "   " }).port, 43821);
     assert.equal(loadDesktopConfig({ envPath, port: false }).port, 43821);
   } finally {
     if (prevApiUrl === undefined) delete process.env.DROP_API_URL;

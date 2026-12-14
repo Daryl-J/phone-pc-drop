@@ -20,6 +20,25 @@ const VIEW_TITLES = Object.freeze({
   outbox: "发给手机",
 });
 
+const VIEW_ORDER = Object.freeze([
+  "overview",
+  "all",
+  "video",
+  "image",
+  "link",
+  "text",
+  "outbox",
+]);
+
+const THEME_STORAGE_KEY = "dd-color-scheme";
+const FONT_STORAGE_KEY = "dd-font-scale";
+const FONT_SCALE_ORDER = Object.freeze(["compact", "default", "large"]);
+const FONT_SCALE_META = Object.freeze({
+  compact: { label: "紧凑 92%", chip: "A-" },
+  default: { label: "标准 100%", chip: "A" },
+  large: { label: "舒适大字 112%", chip: "A+" },
+});
+
 const MAX_UPLOAD_BYTES = 262144000;
 
 const state = {
@@ -46,10 +65,17 @@ const state = {
 
 const els = {
   titlebarDrag: document.getElementById("titlebarDrag"),
+  fontCycleBtn: document.getElementById("fontCycleBtn"),
+  fontCycleLabel: document.getElementById("fontCycleLabel"),
+  themeToggleBtn: document.getElementById("themeToggleBtn"),
   winControls: document.getElementById("winControls"),
   winMinBtn: document.getElementById("winMinBtn"),
   winMaxBtn: document.getElementById("winMaxBtn"),
   winCloseBtn: document.getElementById("winCloseBtn"),
+  mainStage: document.getElementById("mainStage"),
+  themeModeGroup: document.getElementById("themeModeGroup"),
+  themeSystemLabel: document.getElementById("themeSystemLabel"),
+  fontScaleGroup: document.getElementById("fontScaleGroup"),
 
   sidebarNav: document.getElementById("sidebarNav"),
   navCountAll: document.getElementById("navCountAll"),
@@ -376,6 +402,192 @@ function initWindowControls() {
   els.titlebarDrag?.addEventListener("dblclick", (evt) => {
     if (evt.target.closest("button")) return;
     void Promise.resolve(appWindow.toggleMaximize?.()).catch(() => {});
+  });
+}
+
+/* ==========================================================================
+   Theme (System / Editorial Light / Warm Charcoal Dark) & Font Scale
+   ========================================================================== */
+
+const darkMediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+function getColorSchemeMeta() {
+  return document.querySelector('meta[name="color-scheme"]');
+}
+
+function readStoredTheme() {
+  try {
+    const val = localStorage.getItem(THEME_STORAGE_KEY);
+    return val === "light" || val === "dark" ? val : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function getSystemScheme() {
+  return darkMediaQuery.matches ? "dark" : "light";
+}
+
+function getResolvedTheme() {
+  const mode = readStoredTheme();
+  return mode === "system" ? getSystemScheme() : mode;
+}
+
+function syncThemeControls() {
+  const mode = readStoredTheme();
+  const sysIsDark = darkMediaQuery.matches;
+
+  if (els.themeSystemLabel) {
+    els.themeSystemLabel.textContent = sysIsDark
+      ? "跟随系统（深色）"
+      : "跟随系统（浅色）";
+  }
+
+  if (els.themeModeGroup) {
+    for (const btn of els.themeModeGroup.querySelectorAll(".segmented-btn[data-theme-mode]")) {
+      btn.setAttribute("aria-checked", String(btn.dataset.themeMode === mode));
+    }
+  }
+
+  if (els.themeToggleBtn) {
+    const resolved = getResolvedTheme();
+    const label =
+      resolved === "dark"
+        ? "当前暖炭黑夜，点击切回浅色（Ctrl+Shift+L）"
+        : "当前暖白日间，点击切换黑夜（Ctrl+Shift+L）";
+    els.themeToggleBtn.title = label;
+    els.themeToggleBtn.setAttribute("aria-label", label);
+  }
+}
+
+function applyThemeMode(mode, { persist = true, announce = false } = {}) {
+  const safeMode = mode === "light" || mode === "dark" ? mode : "system";
+  const meta = getColorSchemeMeta();
+  const nextContent = safeMode === "system" ? "light dark" : safeMode;
+
+  if (meta && meta.content !== nextContent) {
+    document.documentElement.classList.add("theme-switching");
+    meta.content = nextContent;
+    void document.documentElement.offsetHeight;
+    requestAnimationFrame(() => {
+      document.documentElement.classList.remove("theme-switching");
+    });
+  } else if (meta) {
+    meta.content = nextContent;
+  }
+
+  if (persist) {
+    try {
+      if (safeMode === "system") {
+        localStorage.removeItem(THEME_STORAGE_KEY);
+      } else {
+        localStorage.setItem(THEME_STORAGE_KEY, safeMode);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  syncThemeControls();
+
+  if (announce) {
+    const text =
+      safeMode === "dark"
+        ? "已切换至暖炭黑夜模式"
+        : safeMode === "light"
+          ? "已切换至暖白日间模式"
+          : `已恢复跟随系统（当前${darkMediaQuery.matches ? "深色" : "浅色"}）`;
+    showToast(text);
+  }
+}
+
+function toggleThemeQuick() {
+  const currentRendered = getResolvedTheme();
+  const target = currentRendered === "dark" ? "light" : "dark";
+  const nextMode = target === getSystemScheme() ? "system" : target;
+  applyThemeMode(nextMode, { persist: true, announce: true });
+}
+
+function readStoredFontScale() {
+  try {
+    const val = localStorage.getItem(FONT_STORAGE_KEY);
+    return Object.hasOwn(FONT_SCALE_META, val) ? val : "default";
+  } catch {
+    return "default";
+  }
+}
+
+function syncFontScaleControls(scale) {
+  const meta = FONT_SCALE_META[scale] || FONT_SCALE_META.default;
+  if (els.fontCycleLabel) {
+    els.fontCycleLabel.textContent = meta.chip;
+  }
+  if (els.fontCycleBtn) {
+    const tip = `字体大小：${meta.label}（点击切换，或按 Ctrl + / - / 0）`;
+    els.fontCycleBtn.title = tip;
+    els.fontCycleBtn.setAttribute("aria-label", tip);
+  }
+  if (els.fontScaleGroup) {
+    for (const btn of els.fontScaleGroup.querySelectorAll(".segmented-btn[data-font-scale]")) {
+      btn.setAttribute("aria-checked", String(btn.dataset.fontScale === scale));
+    }
+  }
+}
+
+function applyFontScale(scale, { persist = true, announce = false } = {}) {
+  const safeScale = Object.hasOwn(FONT_SCALE_META, scale) ? scale : "default";
+  if (safeScale === "default") {
+    delete document.documentElement.dataset.fontScale;
+  } else {
+    document.documentElement.dataset.fontScale = safeScale;
+  }
+
+  if (persist) {
+    try {
+      if (safeScale === "default") {
+        localStorage.removeItem(FONT_STORAGE_KEY);
+      } else {
+        localStorage.setItem(FONT_STORAGE_KEY, safeScale);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  syncFontScaleControls(safeScale);
+
+  if (announce) {
+    showToast(`字体大小：${FONT_SCALE_META[safeScale].label}`);
+  }
+}
+
+function cycleFontScale() {
+  const current = readStoredFontScale();
+  const nextOrder = { default: "large", large: "compact", compact: "default" };
+  applyFontScale(nextOrder[current] || "default", { persist: true, announce: true });
+}
+
+function stepFontScale(delta) {
+  const current = readStoredFontScale();
+  const idx = FONT_SCALE_ORDER.indexOf(current);
+  const nextIdx = Math.max(0, Math.min(FONT_SCALE_ORDER.length - 1, idx + delta));
+  applyFontScale(FONT_SCALE_ORDER[nextIdx], { persist: true, announce: true });
+}
+
+function initPreferences() {
+  applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+  applyFontScale(readStoredFontScale(), { persist: false, announce: false });
+
+  darkMediaQuery.addEventListener("change", () => {
+    syncThemeControls();
+  });
+
+  window.addEventListener("storage", (evt) => {
+    if (evt.key === THEME_STORAGE_KEY) {
+      applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+    } else if (evt.key === FONT_STORAGE_KEY) {
+      applyFontScale(readStoredFontScale(), { persist: false, announce: false });
+    }
   });
 }
 
@@ -1729,6 +1941,9 @@ function setActiveView(nextView) {
   if (nextView === state.activeView) return;
   state.activeView = nextView;
   renderActiveView();
+  if (els.mainStage) {
+    els.mainStage.scrollTop = 0;
+  }
   if (nextView === "outbox") {
     void loadOutbox().catch((err) => showToast(err?.message || "加载发件箱失败"));
   }
@@ -2156,7 +2371,23 @@ function bindEvents() {
     setActiveView(btn.dataset.view);
   });
 
-  // Search box with debounce + `/` shortcut
+  // Titlebar & Settings appearance controls
+  els.themeToggleBtn?.addEventListener("click", toggleThemeQuick);
+  els.fontCycleBtn?.addEventListener("click", cycleFontScale);
+
+  els.themeModeGroup?.addEventListener("click", (evt) => {
+    const btn = evt.target.closest(".segmented-btn[data-theme-mode]");
+    if (!btn) return;
+    applyThemeMode(btn.dataset.themeMode, { persist: true, announce: true });
+  });
+
+  els.fontScaleGroup?.addEventListener("click", (evt) => {
+    const btn = evt.target.closest(".segmented-btn[data-font-scale]");
+    if (!btn) return;
+    applyFontScale(btn.dataset.fontScale, { persist: true, announce: true });
+  });
+
+  // Search box with debounce + Esc quick clear/blur + global keyboard shortcuts
   els.searchInput.addEventListener("input", () => {
     state.q = els.searchInput.value;
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
@@ -2168,14 +2399,77 @@ function bindEvents() {
     }, 140);
   });
 
+  els.searchInput.addEventListener("keydown", (evt) => {
+    if (evt.key === "Escape") {
+      if (els.searchInput.value) {
+        els.searchInput.value = "";
+        state.q = "";
+        renderActiveView();
+      } else {
+        els.searchInput.blur();
+      }
+    }
+  });
+
   document.addEventListener("keydown", (evt) => {
+    const hasOpenDialog = Boolean(document.querySelector("dialog[open]"));
+    const activeTag = document.activeElement?.tagName?.toLowerCase();
+    const isTyping =
+      activeTag === "input" ||
+      activeTag === "textarea" ||
+      activeTag === "select" ||
+      document.activeElement?.isContentEditable;
+
+    // Ctrl+Shift+L -> quick theme toggle
+    if ((evt.ctrlKey || evt.metaKey) && evt.shiftKey && evt.key.toLowerCase() === "l") {
+      evt.preventDefault();
+      toggleThemeQuick();
+      return;
+    }
+
+    // Ctrl + = / - / 0 -> adjust font scale
+    if ((evt.ctrlKey || evt.metaKey) && !evt.altKey && !evt.shiftKey) {
+      if (evt.key === "=" || evt.key === "+") {
+        evt.preventDefault();
+        stepFontScale(1);
+        return;
+      }
+      if (evt.key === "-") {
+        evt.preventDefault();
+        stepFontScale(-1);
+        return;
+      }
+      if (evt.key === "0") {
+        evt.preventDefault();
+        applyFontScale("default", { persist: true, announce: true });
+        return;
+      }
+      if (evt.key.toLowerCase() === "k" && !hasOpenDialog) {
+        evt.preventDefault();
+        els.searchInput.focus();
+        els.searchInput.select();
+        return;
+      }
+    }
+
+    // Alt+1..7 -> switch sidebar views
+    if (evt.altKey && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey && !hasOpenDialog) {
+      const idx = Number(evt.key) - 1;
+      if (Number.isInteger(idx) && idx >= 0 && idx < VIEW_ORDER.length) {
+        evt.preventDefault();
+        setActiveView(VIEW_ORDER[idx]);
+        return;
+      }
+    }
+
+    // `/` -> focus search box
     if (
       evt.key === "/" &&
-      document.activeElement !== els.searchInput &&
+      !isTyping &&
       !evt.ctrlKey &&
       !evt.metaKey &&
       !evt.altKey &&
-      !document.querySelector("dialog[open]")
+      !hasOpenDialog
     ) {
       evt.preventDefault();
       els.searchInput.focus();
@@ -2545,6 +2839,7 @@ function bindEvents() {
 }
 
 async function init() {
+  initPreferences();
   initWindowControls();
   bindEvents();
   connectSse();

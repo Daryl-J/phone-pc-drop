@@ -3,17 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>桌面直传 — Desktop Drop</title>
     <style>
       :root {
-        --bg: #f9f7f4;
-        --surface: #ffffff;
-        --border: #e7e2da;
-        --ink: #1c1b18;
-        --ink-muted: #6e675f;
-        --accent: #2563eb;
-        --accent-soft: rgba(37, 99, 235, 0.1);
-        --danger: #b91c1c;
+        color-scheme: light dark;
+        --bg: light-dark(#f9f7f4, #161513);
+        --surface: light-dark(#ffffff, #23201c);
+        --border: light-dark(#e7e2da, #332f29);
+        --ink: light-dark(#1c1b18, #f3efe8);
+        --ink-muted: light-dark(#6e675f, #a39b8f);
+        --accent: light-dark(#c84b31, #e56f4f);
+        --accent-soft: light-dark(rgba(200, 75, 49, 0.1), rgba(229, 111, 79, 0.16));
+        --danger: light-dark(#b91c1c, #f87171);
       }
 
       * {
