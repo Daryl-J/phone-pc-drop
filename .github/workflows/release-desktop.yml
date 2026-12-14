@@ -145,11 +145,18 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
-      - name: List release artifacts
-        run: ls -lh release-artifacts
+      - name: Flatten and verify release artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p release-flat
+          find release-artifacts -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.apk' \) -exec cp -v {} release-flat/ \;
+          ls -lh release-flat
+          test -n "$(find release-flat -maxdepth 1 -name '*.exe' -print -quit)"
+          test -n "$(find release-flat -maxdepth 1 -name '*.msi' -print -quit)"
+          test -n "$(find release-flat -maxdepth 1 -name '*.apk' -print -quit)"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release-artifacts/*
+          files: release-flat/*
           generate_release_notes: true
