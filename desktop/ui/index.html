@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>桌面直传</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect width='24' height='24' rx='6' fill='%23FFFFFF'/%3E%3Cpath d='M6 15v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-2' stroke='%231C1B18' stroke-width='2' stroke-linecap='round'/%3E%3Cpath d='M12 15V4m0 0L8 8m4-4 4 4' stroke='%232563EB' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="desktop-shell">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="topbar-row-primary">
+            <div class="brand">
+              <span class="brand-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
+                    stroke="#1C1B18"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
+                    stroke="#2563EB"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span>
+              <div class="brand-copy">
+                <h1 class="brand-title">桌面直传</h1>
+                <span id="itemCountBadge" class="count-chip tabular">0 条</span>
+              </div>
+            </div>
+
+            <div class="search-box">
+              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2" />
+                <path d="M20 20L16.2 16.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <input
+                id="searchInput"
+                class="search-input"
+                type="search"
+                placeholder="搜索标题、简介、作者、文件名…"
+                aria-label="搜索桌面直传条目"
+              />
+              <kbd class="search-kbd" aria-hidden="true">/</kbd>
+            </div>
+
+            <div class="topbar-actions">
+              <div
+                id="syncStatusPill"
+                class="sync-pill tabular"
+                title="本地服务与云端同步状态"
+              >
+                <span id="syncDot" class="sync-dot" data-state="idle"></span>
+                <span id="syncStatusText">连接中…</span>
+              </div>
+
+              <button id="syncNowBtn" type="button" class="pill-btn pill-btn--accent">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M21 12a9 9 0 0 1-15.5 6.3M3 12a9 9 0 0 1 15.5-6.3"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M18.5 3v4.5H14M5.5 21v-4.5H10"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>立即同步</span>
+              </button>
+
+              <button id="openDropDirBtn" type="button" class="pill-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.5.7L12.6 7H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>打开桌面文件夹</span>
+              </button>
+
+              <button id="pairQrBtn" type="button" class="pill-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M14 14h3v3h-3zM19 14h2v2M14 19h2v2M18 18h3v3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>手机扫码连接</span>
+              </button>
+
+              <button id="settingsBtn" type="button" class="pill-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.9" />
+                  <path
+                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span>设置</span>
+              </button>
+            </div>
+          </div>
+
+          <nav class="filter-bar" aria-label="按内容类型筛选">
+            <div id="categoryTabs" class="category-tabs" role="tablist">
+              <button type="button" class="cat-pill" role="tab" aria-selected="true" data-kind="">
+                全部
+              </button>
+              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="video">
+                纯视频
+              </button>
+              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="image">
+                图片
+              </button>
+              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="link">
+                平台链接
+              </button>
+              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="text">
+                文本
+              </button>
+            </div>
+            <span id="dropDirHint" class="drop-dir-hint" title=""></span>
+          </nav>
+        </div>
+      </header>
+
+      <main class="main-stage">
+        <section id="setupBanner" class="setup-banner" hidden>
+          <div class="setup-banner-copy">
+            <span class="setup-banner-badge">首次配置引导</span>
+            <div class="setup-banner-text">
+              <strong class="setup-banner-title">尚未连接云端中转站</strong>
+              <p class="setup-banner-desc">
+                填一次云端服务地址与访问口令即可开启自动无损收图、收视频与手机扫码配对。
+              </p>
+            </div>
+          </div>
+          <button id="openSettingsFromBannerBtn" type="button" class="pill-btn pill-btn--accent">
+            立即设置
+          </button>
+        </section>
+
+        <div id="cardsGrid" class="cards-grid" aria-live="polite"></div>
+
+        <section id="emptyState" class="empty-state" hidden>
+          <div class="empty-badge" aria-hidden="true">桌面直传</div>
+          <h2 id="emptyTitle" class="empty-title">还没有收到内容</h2>
+          <p id="emptyDesc" class="empty-desc">
+            在手机 PWA 发送链接、照片或视频后，电脑将在数秒内自动无损落盘并出现在这里。
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <input id="coverFileInput" type="file" accept="image/*" hidden />
+
+    <!-- 内置视频播放器弹窗 -->
+    <dialog id="videoDialog" class="media-dialog media-dialog--video" closedby="any" aria-labelledby="videoDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <span class="meta-tag">纯视频</span>
+          <h1 id="videoDialogTitle" class="dialog-title">视频播放</h1>
+        </div>
+        <button id="closeVideoBtn" type="button" class="icon-close-btn" aria-label="关闭播放器">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="dialog-media-stage">
+        <video id="videoPlayer" class="video-player" controls playsinline preload="metadata"></video>
+        <div id="videoErrorFallback" class="video-error-fallback" hidden>
+          <p class="fallback-heading">浏览器内置播放器无法解码当前视频编码</p>
+          <p class="fallback-copy">
+            部分 iPhone HEVC (H.265) / 特殊封装视频在网页内核中受限，可直接交给 Windows 系统播放器硬解播放。
+          </p>
+          <button id="fallbackSystemPlayBtn" type="button" class="pill-btn pill-btn--accent pill-btn--lg">
+            用系统播放器打开
+          </button>
+        </div>
+      </div>
+
+      <div class="dialog-footer">
+        <span id="videoMetaInfo" class="dialog-meta tabular"></span>
+        <div class="dialog-footer-actions">
+          <button id="videoShowFolderBtn" type="button" class="pill-btn">在文件夹显示</button>
+          <button id="videoSystemPlayBtn" type="button" class="pill-btn pill-btn--accent">用系统播放器打开</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 原图灯箱弹窗 -->
+    <dialog id="imageDialog" class="media-dialog media-dialog--image" closedby="any" aria-labelledby="imageDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <span class="meta-tag">原图</span>
+          <h1 id="imageDialogTitle" class="dialog-title">图片预览</h1>
+        </div>
+        <button id="closeImageBtn" type="button" class="icon-close-btn" aria-label="关闭灯箱">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="dialog-media-stage dialog-media-stage--image">
+        <img id="lightboxImage" class="lightbox-image" alt="" />
+        <div id="imageErrorFallback" class="video-error-fallback" hidden>
+          <p class="fallback-heading">当前图片格式暂无法在网页中直接显示</p>
+          <p class="fallback-copy">原图已完整保存在桌面目录中，可使用 Windows 照片应用直接查看。</p>
+          <button id="fallbackSystemImageBtn" type="button" class="pill-btn pill-btn--accent pill-btn--lg">
+            用系统看图打开
+          </button>
+        </div>
+      </div>
+
+      <div class="dialog-footer">
+        <span id="imageMetaInfo" class="dialog-meta tabular"></span>
+        <div class="dialog-footer-actions">
+          <button id="imageCopyBtn" type="button" class="pill-btn">复制图片</button>
+          <button id="imageShowFolderBtn" type="button" class="pill-btn">在文件夹显示</button>
+          <button id="imageOpenExternalBtn" type="button" class="pill-btn pill-btn--accent">系统看图</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 文本全文阅读弹窗 -->
+    <dialog id="textDialog" class="media-dialog media-dialog--text" closedby="any" aria-labelledby="textDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <span class="meta-tag">文本便签</span>
+          <h1 id="textDialogTitle" class="dialog-title">便签正文</h1>
+        </div>
+        <button id="closeTextBtn" type="button" class="icon-close-btn" aria-label="关闭全文">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="text-dialog-body">
+        <pre id="textDialogContent" class="text-full-content"></pre>
+      </div>
+
+      <div class="dialog-footer">
+        <span id="textMetaInfo" class="dialog-meta tabular"></span>
+        <div class="dialog-footer-actions">
+          <button id="textCopyBtn" type="button" class="pill-btn pill-btn--accent">复制全文</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 删除确认弹窗 -->
+    <dialog id="deleteDialog" class="confirm-dialog" closedby="any" aria-labelledby="deleteDialogTitle">
+      <div class="dialog-header">
+        <h1 id="deleteDialogTitle" class="dialog-title">移除此条目？</h1>
+        <button id="closeDeleteBtn" type="button" class="icon-close-btn" aria-label="关闭确认框">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="confirm-body">
+        <p id="deleteItemSummary" class="confirm-item-name"></p>
+        <label id="deleteFileRow" class="confirm-checkbox-row">
+          <input id="deleteFileCheckbox" type="checkbox" checked />
+          <span>同时将桌面原文件移入回收站</span>
+        </label>
+        <p id="deleteNoFileHint" class="confirm-hint" hidden>
+          此条目仅包含链接或文本记录，不会影响桌面文件夹中的文件。
+        </p>
+      </div>
+
+      <div class="confirm-actions">
+        <button id="cancelDeleteBtn" type="button" class="pill-btn" autofocus>取消</button>
+        <button id="confirmDeleteBtn" type="button" class="pill-btn pill-btn--danger">确认删除</button>
+      </div>
+    </dialog>
+
+    <!-- 手机扫码连接弹窗 -->
+    <dialog id="pairDialog" class="confirm-dialog pair-dialog" closedby="any" aria-labelledby="pairDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <span class="meta-tag">一次性配对</span>
+          <h1 id="pairDialogTitle" class="dialog-title">手机扫码连接</h1>
+        </div>
+        <button id="closePairBtn" type="button" class="icon-close-btn" aria-label="关闭扫码弹窗">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="pair-body">
+        <div class="pair-mode-pills" role="tablist" aria-label="扫码连接模式">
+          <button type="button" id="pairModeWebBtn" class="pair-mode-pill" role="tab" aria-selected="true" data-mode="web">
+            通用扫码（iPhone / 浏览器）
+          </button>
+          <button type="button" id="pairModeApkBtn" class="pair-mode-pill" role="tab" aria-selected="false" data-mode="apk">
+            安卓 APK 扫码
+          </button>
+        </div>
+
+        <div id="pairQrStage" class="pair-qr-stage">
+          <div id="pairQrContainer" class="pair-qr-box" aria-live="polite"></div>
+          <div id="pairQrOverlay" class="pair-qr-overlay" hidden>
+            <p class="pair-qr-overlay-title">二维码已过期</p>
+            <button id="pairOverlayRefreshBtn" type="button" class="pill-btn pill-btn--accent">
+              重新生成
+            </button>
+          </div>
+        </div>
+
+        <div id="pairAlert" class="inline-banner" hidden></div>
+
+        <p id="pairCountdownText" class="pair-countdown tabular">正在生成一次性二维码…</p>
+        <p id="pairModeHint" class="pair-hint">
+          打开手机相机或微信/浏览器扫码，90 秒内单次有效，扫码后自动保存口令并失效。
+        </p>
+      </div>
+
+      <div class="confirm-actions pair-actions">
+        <button id="pairOpenSettingsBtn" type="button" class="pill-btn" hidden>前往设置</button>
+        <button id="refreshPairBtn" type="button" class="pill-btn pill-btn--accent">刷新二维码</button>
+      </div>
+    </dialog>
+
+    <!-- 桌面端设置弹窗 -->
+    <dialog id="settingsDialog" class="confirm-dialog settings-dialog" closedby="any" aria-labelledby="settingsDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <span class="meta-tag">桌面配置</span>
+          <h1 id="settingsDialogTitle" class="dialog-title">连接与存储设置</h1>
+        </div>
+        <button id="closeSettingsBtn" type="button" class="icon-close-btn" aria-label="关闭设置弹窗">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="settingsForm" class="settings-form" novalidate>
+        <div class="settings-field">
+          <label class="settings-label" for="settingsApiUrlInput">云端服务地址</label>
+          <input
+            id="settingsApiUrlInput"
+            class="settings-input"
+            type="url"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://drop.your-domain.com"
+          />
+          <span class="settings-help">支持 HTTPS 云端地址（或本地调试 http://127.0.0.1）</span>
+        </div>
+
+        <div class="settings-field">
+          <label class="settings-label" for="settingsApiTokenInput">访问口令（DROP_API_TOKEN）</label>
+          <div class="settings-token-row">
+            <input
+              id="settingsApiTokenInput"
+              class="settings-input"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="输入访问口令"
+            />
+            <button id="settingsToggleTokenBtn" type="button" class="pill-btn">显示</button>
+          </div>
+          <span id="settingsTokenHelp" class="settings-help">保存于本机配置目录，不会在界面明文展示</span>
+        </div>
+
+        <div class="settings-field">
+          <label class="settings-label" for="settingsDropDirInput">桌面保存目录</label>
+          <input
+            id="settingsDropDirInput"
+            class="settings-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="C:\Users\你的名字\Desktop\手机直传"
+          />
+          <span class="settings-help">收到媒体后自动存入该目录下的「视频」和「图片」子文件夹</span>
+        </div>
+
+        <div id="settingsStatusAlert" class="inline-banner" role="status" aria-live="polite" hidden></div>
+
+        <div class="confirm-actions">
+          <button id="cancelSettingsBtn" type="button" class="pill-btn">取消</button>
+          <button id="saveSettingsBtn" type="submit" class="pill-btn pill-btn--accent">保存并测试连接</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

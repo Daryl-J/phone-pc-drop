@@ -1,0 +1,4 @@
+build/
+*.jks
+__pycache__/
+*.pyc

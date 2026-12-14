@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  test:
+    name: Node & Python Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Node test suite
+        run: node --test tests/*.test.mjs
+
+      - name: Compile Python scraper
+        run: python3 -m py_compile desktop/scraper.py
+
+      - name: Validate Tauri JSON configs
+        run: |
+          node -e 'JSON.parse(require("node:fs").readFileSync("src-tauri/tauri.conf.json", "utf8"))'
+          node -e 'JSON.parse(require("node:fs").readFileSync("src-tauri/capabilities/default.json", "utf8"))'

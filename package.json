@@ -1,0 +1,12 @@
+{
+  "name": "desktop-drop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "start:desktop": "node desktop/main.js",
+    "setup": "node scripts/setup.mjs",
+    "build:cf": "node scripts/build-cf.mjs",
+    "build:android": "python android/build_apk.py"
+  }
+}

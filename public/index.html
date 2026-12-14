@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <title>桌面直传</title>
+    <meta name="description" content="暖白极简跨端发件台：从 iPhone 一键直传链接、图片、视频到 Windows 桌面" />
+
+    <!-- Status Bar & iOS Home Screen PWA -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F7F4" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#F9F7F4" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="桌面直传" />
+
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
+                  stroke="#1C1B18"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
+                  stroke="#2563EB"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <h1 class="brand-title">桌面直传</h1>
+          </div>
+
+          <div class="topbar-actions">
+            <button
+              id="quotaPill"
+              type="button"
+              class="quota-pill tabular"
+              title="点击刷新云端空间水位"
+              aria-label="云端空间水位"
+            >
+              <span id="quotaDot" class="quota-dot" data-state="idle"></span>
+              <span id="quotaText">未配置</span>
+            </button>
+            <button
+              id="settingsBtn"
+              type="button"
+              class="icon-btn"
+              aria-label="打开连接设置与快捷指令指南"
+              title="设置"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                />
+                <path
+                  d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <section id="authBanner" class="auth-banner" hidden>
+          <div class="auth-banner-copy">
+            <span class="auth-banner-title">首次使用需配对或填入访问口令</span>
+            <span class="auth-banner-desc">在电脑端点击「手机扫码连接」扫码即可自动连接，也可手动填入访问口令</span>
+          </div>
+          <button id="openSettingsFromBannerBtn" type="button" class="pill-btn pill-btn--accent">
+            去配置
+          </button>
+        </section>
+
+        <section class="composer-card" aria-label="发送内容到桌面">
+          <div class="composer-head">
+            <div class="platform-indicator">
+              <span id="platformBadge" class="platform-badge" data-platform="idle">准备就绪</span>
+              <span id="detectedUrl" class="detected-url" hidden></span>
+            </div>
+            <div class="head-actions">
+              <button id="clearTextBtn" type="button" class="pill-btn pill-btn--ghost" hidden>
+                清空
+              </button>
+              <button id="pasteBtn" type="button" class="pill-btn">
+                粘贴剪贴板
+              </button>
+            </div>
+          </div>
+
+          <div class="textarea-wrap">
+            <textarea
+              id="shareText"
+              class="share-textarea"
+              rows="4"
+              enterkeyhint="send"
+              placeholder="粘贴抖音 / 微信视频号 / B站 / 小红书 / 快手 / 公众号分享文案，或输入任意便签…"
+              aria-label="分享链接或文本内容"
+            ></textarea>
+          </div>
+
+          <div class="media-picker-row">
+            <input
+              id="mediaInput"
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              hidden
+            />
+            <button id="pickMediaBtn" type="button" class="media-picker-btn">
+              <span class="media-picker-left">
+                <span class="media-picker-icon" aria-hidden="true">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+                    <rect
+                      x="3"
+                      y="4"
+                      width="18"
+                      height="16"
+                      rx="3"
+                      stroke="currentColor"
+                      stroke-width="1.9"
+                    />
+                    <circle cx="8.5" cy="9.5" r="1.5" fill="currentColor" />
+                    <path
+                      d="M21 15l-4.5-4.5L9 18"
+                      stroke="currentColor"
+                      stroke-width="1.9"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </span>
+                <span>
+                  <span class="media-picker-title">选照片 / 视频</span><br />
+                  <span class="media-picker-sub">多图原图顺序直传，或 ≤ 250 MB 纯视频分片上传</span>
+                </span>
+              </span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path
+                  d="M9 6l6 6-6 6"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+
+            <div id="selectedList" class="selected-list" hidden></div>
+
+            <div id="coverOption" class="cover-option" hidden>
+              <label class="cover-toggle">
+                <input id="useAsCoverCheckbox" type="checkbox" checked />
+                <span>作为此链接封面截图</span>
+              </label>
+              <span class="cover-hint">
+                适合视频号/小红书等带截图分享；取消勾选则单独保存为桌面原图
+              </span>
+            </div>
+          </div>
+
+          <div
+            id="composerAlert"
+            class="inline-alert"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
+
+          <div id="progressPanel" class="progress-panel" data-state="idle" hidden>
+            <div class="progress-head">
+              <span id="progressLabel" class="progress-label tabular">准备上传…</span>
+              <span id="progressPercent" class="progress-percent tabular">0%</span>
+            </div>
+            <div class="progress-track" aria-hidden="true">
+              <div id="progressBarFill" class="progress-fill"></div>
+            </div>
+            <div class="progress-actions">
+              <button id="cancelUploadBtn" type="button" class="pill-btn">取消上传</button>
+              <button id="resumeUploadBtn" type="button" class="pill-btn pill-btn--accent" hidden>
+                继续续传
+              </button>
+              <button id="discardRetryBtn" type="button" class="pill-btn pill-btn--ghost" hidden>
+                放弃
+              </button>
+            </div>
+          </div>
+
+          <button id="sendBtn" type="button" class="primary-btn" disabled>
+            发送到桌面
+          </button>
+        </section>
+
+        <section class="recent-section" aria-label="最近发送队列">
+          <div class="section-header">
+            <div class="section-title-group">
+              <h2 class="section-title">最近发送</h2>
+              <span id="recentCount" class="count-chip tabular">0</span>
+            </div>
+            <button id="refreshRecentBtn" type="button" class="pill-btn">
+              刷新
+            </button>
+          </div>
+          <div id="recentList" class="recent-list">
+            <div class="empty-state">配置访问口令后即可查看云端同步状态</div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <dialog id="settingsDialog" class="sheet-dialog" aria-labelledby="settingsTitle">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 id="settingsTitle" class="sheet-title">连接设置与快捷指令</h2>
+        <button id="closeSettingsBtn" type="button" class="icon-btn" aria-label="关闭设置">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M6 6l12 12M18 6L6 18"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+
+      <div class="sheet-body">
+        <div id="pairedSection" class="sheet-section paired-box" hidden>
+          <div class="paired-box-head">
+            <span class="paired-status-badge">已配对连接</span>
+            <span class="paired-box-desc">口令已安全保存在本机，可直接向电脑发送内容</span>
+          </div>
+          <button id="copyCurrentTokenBtn" type="button" class="secondary-btn paired-copy-btn">
+            复制当前口令（用于快捷指令）
+          </button>
+        </div>
+
+        <details id="manualTokenDetails" class="manual-token-details">
+          <summary class="manual-token-summary">手动填入或更换访问口令（DROP_API_TOKEN）</summary>
+          <div class="sheet-section manual-token-body">
+            <label class="field-label" for="tokenInput">访问口令（DROP_API_TOKEN）</label>
+            <div class="token-input-row">
+              <input
+                id="tokenInput"
+                class="text-input"
+                type="password"
+                autocomplete="off"
+                autocapitalize="none"
+                autocorrect="off"
+                spellcheck="false"
+                enterkeyhint="done"
+                placeholder="输入部署时配置的访问口令"
+              />
+              <button
+                id="toggleTokenVisBtn"
+                type="button"
+                class="secondary-btn"
+                aria-label="显示或隐藏口令"
+              >
+                显示
+              </button>
+            </div>
+            <div class="sheet-btn-row">
+              <button id="saveAndTestTokenBtn" type="button" class="primary-btn">
+                保存并测试连接
+              </button>
+              <button id="clearTokenBtn" type="button" class="secondary-btn">
+                清除口令
+              </button>
+            </div>
+            <div
+              id="tokenTestStatus"
+              class="inline-alert"
+              role="status"
+              aria-live="polite"
+              hidden
+            ></div>
+          </div>
+        </details>
+
+        <div id="nativeServerSection" class="sheet-section" hidden>
+          <span class="field-label">Android 原生壳连接</span>
+          <button id="switchServerBtn" type="button" class="secondary-btn">
+            切换服务器地址
+          </button>
+        </div>
+
+        <div class="sheet-section">
+          <span class="field-label">Apple 快捷指令 3 步配置（系统分享菜单一键直传）</span>
+          <div class="shortcut-box">
+            <ol class="shortcut-steps">
+              <li>
+                <strong>添加到主屏幕：</strong>在 iPhone Safari 打开本页，点底部「分享」→「添加到主屏幕」，即可像原生 App 一样直传最高 250 MB 视频。
+              </li>
+              <li>
+                <strong>新建快捷指令：</strong>打开「快捷指令」App → 新建「发到桌面直传」→ 点底部 <code>ⓘ</code> 打开「在共享表单中显示」→ 接收类型勾选「URL、文本、图像」。
+              </li>
+              <li>
+                <strong>配置请求：</strong>添加「获取 URL 内容」→ URL 填
+                <code id="shortcutApiUrl">https://drop.your-domain.com/api/items</code> → 方法选
+                <code>POST</code> → 头部添加 <code>Authorization</code>:
+                <code>Bearer &lt;你的Token&gt;</code> → 请求体选「表单」，填入字段
+                <code>text</code>（快捷指令输入）或 <code>file</code>（文件）。
+              </li>
+            </ol>
+            <div class="sheet-btn-row">
+              <button id="copyApiUrlBtn" type="button" class="secondary-btn">
+                复制接口地址
+              </button>
+              <button id="copyAuthHeaderBtn" type="button" class="secondary-btn">
+                复制 Authorization 值
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

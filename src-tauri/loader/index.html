@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>桌面直传 — Desktop Drop</title>
+    <style>
+      :root {
+        --bg: #f9f7f4;
+        --surface: #ffffff;
+        --border: #e7e2da;
+        --ink: #1c1b18;
+        --ink-muted: #6e675f;
+        --accent: #2563eb;
+        --accent-soft: rgba(37, 99, 235, 0.1);
+        --danger: #b91c1c;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      .stage {
+        min-height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 32px;
+      }
+
+      .card {
+        width: 100%;
+        max-width: 420px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 32px 28px;
+        box-shadow: 0 10px 30px rgba(28, 27, 24, 0.05);
+        text-align: center;
+      }
+
+      .mark {
+        width: 52px;
+        height: 52px;
+        margin: 0 auto 18px;
+        border-radius: 14px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      h1 {
+        margin: 0 0 6px;
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        margin: 0 0 22px;
+        font-size: 13px;
+        color: var(--ink-muted);
+        line-height: 1.5;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        font-size: 13px;
+        color: var(--ink-muted);
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent);
+        animation: pulse 1.2s ease-in-out infinite;
+      }
+
+      .dot.error {
+        background: var(--danger);
+        animation: none;
+      }
+
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 0.35;
+          transform: scale(0.92);
+        }
+        50% {
+          opacity: 1;
+          transform: scale(1.08);
+        }
+      }
+
+      .actions {
+        margin-top: 20px;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .actions.visible {
+        display: flex;
+      }
+
+      .hint {
+        margin: 0;
+        font-size: 12px;
+        color: var(--ink-muted);
+        line-height: 1.5;
+      }
+
+      .retry-btn {
+        appearance: none;
+        border: none;
+        border-radius: 10px;
+        padding: 9px 18px;
+        font-size: 13px;
+        font-weight: 600;
+        background: var(--accent);
+        color: #ffffff;
+        cursor: pointer;
+        transition: opacity 0.15s ease, transform 0.1s ease;
+      }
+
+      .retry-btn:hover {
+        opacity: 0.92;
+      }
+
+      .retry-btn:active {
+        transform: scale(0.98);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <section class="card" aria-live="polite">
+        <div class="mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path
+              d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
+              stroke="#1C1B18"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+            <path
+              d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
+              stroke="#2563EB"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+
+        <h1>桌面直传 · Desktop Drop</h1>
+        <p class="subtitle">正在启动本地高速同步服务…</p>
+
+        <div class="status-pill">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusText">等待本地服务就绪 (127.0.0.1:43821)</span>
+        </div>
+
+        <div id="retryBox" class="actions">
+          <p class="hint">
+            本地服务启动超过 15 秒尚未响应。可点击重试，或查看
+            <code>%LOCALAPPDATA%\DesktopDrop\logs\daemon.log</code>。
+          </p>
+          <button id="retryBtn" class="retry-btn" type="button">重新连接</button>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      (() => {
+        const TARGET_URL = "http://127.0.0.1:43821/";
+        const HEALTH_URL = "http://127.0.0.1:43821/api/local/health";
+        const POLL_INTERVAL_MS = 250;
+        const TIMEOUT_MS = 15000;
+
+        const statusDot = document.getElementById("statusDot");
+        const statusText = document.getElementById("statusText");
+        const retryBox = document.getElementById("retryBox");
+        const retryBtn = document.getElementById("retryBtn");
+
+        let startedAt = Date.now();
+        let inFlight = false;
+        let stopped = false;
+
+        async function probeHealth() {
+          if (stopped || inFlight) return;
+          inFlight = true;
+          const controller = new AbortController();
+          const abortTimer = setTimeout(() => controller.abort(), 900);
+          try {
+            await fetch(HEALTH_URL, {
+              mode: "no-cors",
+              cache: "no-store",
+              signal: controller.signal,
+            });
+            stopped = true;
+            window.location.replace(TARGET_URL);
+            return;
+          } catch {
+            if (Date.now() - startedAt >= TIMEOUT_MS) {
+              stopped = true;
+              statusDot.classList.add("error");
+              statusText.textContent = "本地服务暂未就绪";
+              retryBox.classList.add("visible");
+              return;
+            }
+          } finally {
+            clearTimeout(abortTimer);
+            inFlight = false;
+          }
+
+          if (!stopped) {
+            setTimeout(probeHealth, POLL_INTERVAL_MS);
+          }
+        }
+
+        retryBtn.addEventListener("click", () => {
+          startedAt = Date.now();
+          stopped = false;
+          statusDot.classList.remove("error");
+          statusText.textContent = "正在重新连接本地服务…";
+          retryBox.classList.remove("visible");
+          probeHealth();
+        });
+
+        probeHealth();
+      })();
+    </script>
+  </body>
+</html>
