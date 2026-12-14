@@ -2,9 +2,11 @@
 
 **简体中文** | [English](README.en.md)
 
-> **English Summary:** **phone-pc-drop** (桌面直传) is a self-hosted, warm-editorial phone-to-PC inbox for transferring links (Douyin, WeChat Channels/Articles, Bilibili, Xiaohongshu, Kuaishou), notes, lossless photos, and up to **250 MB** videos between iPhone/Android and Windows — even when your PC is asleep. Built on **Cloudflare Workers + D1 + KV** (zero credit card required), an interactive **PWA + Apple Shortcuts + 48 KB zero-Gradle Android APK** (with zero-OOM byte-slice native share streaming), and a local-first **Windows Desktop Daemon / Tauri v2 native app** (`127.0.0.1:43821`) with 90s one-time QR pairing, SHA-256 verified downloads, and headless-Edge link cover cards.
+> **English Summary:** **phone-pc-drop** (`桌面直传`, `v1.1.0`) is a self-hosted, warm-editorial **two-way phone ↔ PC drop inbox** for transferring links (Douyin, WeChat Channels/Articles, Bilibili, Xiaohongshu, Kuaishou), notes, lossless photos, general files, and up to **250 MB** videos between **iPhone / Android** and **Windows** — even when your PC is asleep. Built on **Cloudflare Workers + D1 + KV** (zero credit card required), an interactive **PWA + Apple Shortcuts + ~50 KB zero-Gradle Android APK** (zero-OOM byte-slice sharing + system `DownloadManager`), and a local-first **Windows Desktop Daemon / Tauri v2 native app** (`127.0.0.1:43821`) with 90s QR pairing, drag-and-drop / `Ctrl+V` PC-to-phone sending, and headless-Edge link cover cards.
 
-一个暖白极简、本地优先、**无需绑定信用卡**的跨端收件台：从 iPhone / Android 随时把**抖音、视频号、B站、小红书、快手、公众号链接**以及**无损原图、≤ 250 MB 大视频**发到 Windows 桌面——电脑关机也能先存云端，开机自动拉取、逐片校验 SHA-256 并无损落盘到 `桌面\手机直传\`，随即自动清理云端释放配额。
+一个暖白极简、本地优先、**无需绑定信用卡**的**手机 ↔ 电脑双向互传**平台：
+- **手机 → 电脑**：从 iPhone / Android 随时把**抖音、视频号、B站、小红书、快手、公众号链接**以及**无损原图、≤ 250 MB 大视频**发到 Windows 桌面——电脑关机也能先存云端，开机自动拉取、逐片校验 SHA-256 并无损落盘到 `桌面\手机直传\`，随即自动清理云端释放配额。
+- **电脑 → 手机**：在桌面 App 点击 **「发给手机」**、直接把任何文件/视频/PDF/压缩包**拖进窗口**或 **`Ctrl+V` 粘贴截图/文字**，手机端切换到 **「来自电脑」** 收件箱即可流式直链保存（不爆 iOS Safari 内存，Android 自动走系统 `DownloadManager` 落盘到 `Download/` 目录），取走一键清理云端。
 
 ---
 
@@ -12,7 +14,9 @@
 
 - **零绑卡 Cloudflare 免费栈**：纯 Workers + D1 + KV 运行（**不依赖 R2**，无需在 Cloudflare 绑定信用卡），个人 850 MiB 水位护栏 + 拉取后即时清理，轻松循环使用。
 - **90 秒一次性扫码配对**：电脑端一键生成 90 秒单次有效二维码（支持网页直扫与 Android 原生 `desktopdrop://pair` 深度链接），手机扫码即自动完成配置，无需手动抄写长 Token。
-- **大视频不爆内存（≤ 250 MB）**：PWA 与原生 Android APK 均采用 **8 MiB 顺序切片**（`file.slice()` / `WebViewClient.shouldInterceptRequest` 流式字节读取）+ 逐片 `SHA-256` 校验 + 指数退避重试 + 断点续传，iOS Safari 与低内存 Android 均不闪退。
+- **双向流式直传（手机 ↔ 电脑，≤ 250 MB 不爆内存）**：
+  - 手机发电脑：PWA 与原生 Android APK 均采用 **8 MiB 顺序切片**（`file.slice()` / `WebViewClient.shouldInterceptRequest` 流式读取）+ 逐片 `SHA-256` 校验 + 断点续传；
+  - 电脑发手机：桌面支持弹窗选文件、**全窗拖入文件**、**`Ctrl+V` 粘贴截图/文本**（支持通用文件、PDF、压缩包、图片、视频），手机通过 **60 秒 HMAC 一次性签名流式直链**下载（Worker 逐片拉流输出，iOS 不爆内存，Android 原生 APK 自动接入 `DownloadManager` 写入系统下载目录）。
 - **国内平台智能解析与防反爬隔离**：
   - 自动识别 **抖音 / 微信视频号 / 公众号 / B站 / 小红书 / 快手** 并清洗口令文案；
   - 电脑端使用无痕后台 Edge（`--no-proxy-server`）**直连国内站点提取标题、作者与高清封面**，不下载平台视频流、不干扰海外代理，同时完整保留原始链接，失败不报错、卡片可正常打开。
@@ -24,7 +28,7 @@
 
 | 对比维度 | **phone-pc-drop（桌面直传）** | 微信文件传输助手 | LocalSend | R2 / 网盘网页中转 |
 | --- | --- | --- | --- | --- |
-| **电脑关机/不在同一 Wi-Fi 也能发** | ✅ 云端中转，开机自动落盘 | ✅ 依赖微信服务器 | ❌ 必须同局域网双端同时在线 | ✅ 可离线中转 |
+| **双向互传与离线收发** | ✅ **手机 ↔ 电脑双向**，关机/异地都能存云端 | ✅ 依赖微信服务器 | ❌ 必须同局域网双端同时在线 | ✅ 需手动上传下载 |
 | **媒体画质与体积上限** | ✅ **原图无损 / ≤ 250 MB 视频** | ❌ 图片视频常被二次压缩 | ✅ 原图原视频无损 | ✅ 取决于对象存储 |
 | **需要绑定信用卡吗** | ✅ **零绑卡**（D1 + KV 免费层） | ✅ 无需 | ✅ 无需 | ❌ R2 需先绑定支付方式 |
 | **国内平台链接整理** | ✅ 自动清洗口令 + 封面 + 分类检索 | ❌ 纯聊天流水账，过期失效 | ❌ 无链接解析与归档 | ❌ 仅能传文件 |

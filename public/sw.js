@@ -1,4 +1,4 @@
-const SHELL_CACHE = "desktop-drop-shell-v3";
+const SHELL_CACHE = "desktop-drop-shell-v4";
 const SHARE_DB_NAME = "desktop-drop-share-v1";
 const SHARE_STORE_NAME = "pending";
 const SHARE_LATEST_KEY = "latest";
@@ -8,6 +8,7 @@ const SHELL_ASSETS = [
   "/styles.css",
   "/app.js",
   "/uploader.js",
+  "/inbox.js",
   "/manifest.webmanifest",
   "/icon.svg",
   "/apple-touch-icon.png",
@@ -114,17 +115,17 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Strictly network-only for all API endpoints (including download & download-ticket); never touch CacheStorage
+  if (url.pathname.startsWith("/api/")) {
+    return;
+  }
+
   if (request.method === "POST" && url.pathname === "/share-target") {
     event.respondWith(handleShareTarget(request));
     return;
   }
 
   if (request.method !== "GET") {
-    return;
-  }
-
-  // Strictly network-only for all API endpoints; never touch CacheStorage
-  if (url.pathname.startsWith("/api/")) {
     return;
   }
 

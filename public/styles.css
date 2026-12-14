@@ -281,6 +281,63 @@ select {
   color: var(--text-secondary);
 }
 
+/* Segmented Tabs */
+.segmented-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+}
+
+.segmented-tab {
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+
+.segmented-tab:active {
+  transform: scale(0.98);
+}
+
+.segmented-tab.is-active {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(28, 27, 24, 0.08), 0 1px 1px rgba(28, 27, 24, 0.04);
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent);
+  color: var(--text-inverse);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 /* Composer Card */
 .composer-card {
   background-color: var(--bg-surface);
@@ -921,6 +978,207 @@ select {
   font-weight: 500;
 }
 
+/* Phone Inbox ("来自电脑") */
+.inbox-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inbox-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.inbox-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.inbox-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inbox-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inbox-kind-badge[data-kind="text"] {
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.inbox-kind-badge[data-kind="file"] {
+  background-color: var(--warning-soft);
+  color: var(--warning);
+}
+
+.inbox-time {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.inbox-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.inbox-text-body {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.inbox-link-url {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-inner);
+  background-color: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  word-break: break-all;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.inbox-file-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.inbox-preview-box {
+  border-radius: var(--radius-control);
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.inbox-preview-media {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  background-color: #1C1B18;
+}
+
+.inbox-preview-media--img {
+  background-color: var(--bg-canvas);
+}
+
+.inbox-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.inbox-action-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inbox-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.inbox-action-btn:active:not(:disabled) {
+  transform: scale(0.97);
+  background-color: var(--bg-subtle-hover);
+}
+
+.inbox-action-btn--primary {
+  background-color: var(--accent);
+  color: var(--text-inverse);
+}
+
+.inbox-action-btn--primary:active:not(:disabled) {
+  background-color: var(--accent-press);
+}
+
+.inbox-ack-btn {
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--success);
+  border: 1px solid var(--success-border);
+  font-size: 12px;
+  font-weight: 600;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.inbox-ack-btn:active:not(:disabled) {
+  transform: scale(0.97);
+  background-color: var(--success-soft);
+}
+
 /* Native <dialog> Settings Sheet */
 .sheet-dialog {
   margin: auto 0 0 0;
@@ -1250,6 +1508,18 @@ select {
   .file-remove-btn:hover {
     background-color: var(--bg-subtle);
     color: var(--text-primary);
+  }
+  .segmented-tab:not(.is-active):hover {
+    color: var(--text-primary);
+  }
+  .inbox-action-btn:hover:not(:disabled) {
+    background-color: var(--bg-subtle-hover);
+  }
+  .inbox-action-btn--primary:hover:not(:disabled) {
+    background-color: var(--accent-press);
+  }
+  .inbox-ack-btn:hover:not(:disabled) {
+    background-color: var(--success-soft);
   }
 }
 

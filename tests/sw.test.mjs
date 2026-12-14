@@ -231,7 +231,7 @@ function makeFakeBasicResponse(body, { status = 200, redirected = false, type = 
   };
 }
 
-test("sw.js uses desktop-drop-shell-v3, excludes /index.html, caches PNG icons, and registers event.waitUntil synchronously", async () => {
+test("sw.js uses desktop-drop-shell-v4, includes /inbox.js, excludes /index.html, caches PNG icons, and registers event.waitUntil synchronously", async () => {
   const fetchedUrls = [];
   let failNetwork = false;
   let versionCounter = 1;
@@ -239,7 +239,7 @@ test("sw.js uses desktop-drop-shell-v3, excludes /index.html, caches PNG icons, 
 
   const harness = createSwHarness({
     initialCaches: {
-      "desktop-drop-shell-v2": { "/": makeFakeBasicResponse("stale") },
+      "desktop-drop-shell-v3": { "/": makeFakeBasicResponse("stale") },
     },
     fetchImpl: async (input) => {
       const urlStr = typeof input === "string" ? input : input.url;
@@ -256,16 +256,17 @@ test("sw.js uses desktop-drop-shell-v3, excludes /index.html, caches PNG icons, 
   });
 
   await harness.triggerLifecycle("install");
-  assert.equal(harness.cacheStores.has("desktop-drop-shell-v3"), true);
-  const v3Cache = harness.cacheStores.get("desktop-drop-shell-v3");
-  assert.equal(v3Cache.has("/"), true);
-  assert.equal(v3Cache.has("/index.html"), false);
-  assert.equal(v3Cache.has("/app.js"), true);
-  assert.equal(v3Cache.has("/icon-192.png"), true);
-  assert.equal(v3Cache.has("/icon-512.png"), true);
+  assert.equal(harness.cacheStores.has("desktop-drop-shell-v4"), true);
+  const v4Cache = harness.cacheStores.get("desktop-drop-shell-v4");
+  assert.equal(v4Cache.has("/"), true);
+  assert.equal(v4Cache.has("/index.html"), false);
+  assert.equal(v4Cache.has("/app.js"), true);
+  assert.equal(v4Cache.has("/inbox.js"), true);
+  assert.equal(v4Cache.has("/icon-192.png"), true);
+  assert.equal(v4Cache.has("/icon-512.png"), true);
 
   await harness.triggerLifecycle("activate");
-  assert.equal(harness.cacheStores.has("desktop-drop-shell-v2"), false);
+  assert.equal(harness.cacheStores.has("desktop-drop-shell-v3"), false);
 
   // Navigation fetch wraps background cache.put("/", copy) in event.waitUntil
   versionCounter = 2;
@@ -276,7 +277,7 @@ test("sw.js uses desktop-drop-shell-v3, excludes /index.html, caches PNG icons, 
   assert.equal(navDispatch.waitUntilCount, 1);
   assert.equal(await navDispatch.response.text(), "body:https://drop.example.com/:v2");
   await navDispatch.settleBackground();
-  assert.equal(await v3Cache.get("/").text(), "body:https://drop.example.com/:v2");
+  assert.equal(await v4Cache.get("/").text(), "body:https://drop.example.com/:v2");
 
   // Redirected navigation responses must not overwrite cached "/"
   nextRedirected = true;
@@ -286,7 +287,7 @@ test("sw.js uses desktop-drop-shell-v3, excludes /index.html, caches PNG icons, 
   });
   assert.equal(await redirDispatch.response.text(), "redirected-body");
   await redirDispatch.settleBackground();
-  assert.equal(await v3Cache.get("/").text(), "body:https://drop.example.com/:v2");
+  assert.equal(await v4Cache.get("/").text(), "body:https://drop.example.com/:v2");
 
   // Stale-while-revalidate asset returns cached response immediately and updates cache inside event.waitUntil
   versionCounter = 3;
@@ -298,7 +299,7 @@ test("sw.js uses desktop-drop-shell-v3, excludes /index.html, caches PNG icons, 
   assert.equal(await assetDispatch.response.text(), "body:/app.js:v1");
   await assetDispatch.settleBackground();
   assert.equal(
-    await v3Cache.get("/app.js").text(),
+    await v4Cache.get("/app.js").text(),
     "body:https://drop.example.com/app.js:v3",
   );
 
@@ -372,6 +373,31 @@ test("sw.js passes through /__android_share/* requests untouched without respond
       mode: "cors",
     });
     assert.equal(dispatched.response, null, `${method} /__android_share/ must not call respondWith`);
+    assert.equal(dispatched.waitUntilCount, 0);
+  }
+  assert.equal(fetchCalled, 0);
+});
+
+test("sw.js passes through /api/* endpoints including /api/items/123/download?dt=abc strictly network-only", async () => {
+  let fetchCalled = 0;
+  const harness = createSwHarness({
+    fetchImpl: async () => {
+      fetchCalled += 1;
+      return makeFakeBasicResponse("unexpected");
+    },
+  });
+
+  const apiCases = [
+    { url: "https://drop.example.com/api/items/123/download?dt=abc", method: "GET", mode: "navigate" },
+    { url: "https://drop.example.com/api/items/123/download?dt=abc&inline=1", method: "GET", mode: "cors" },
+    { url: "https://drop.example.com/api/items/123/download-ticket", method: "POST", mode: "cors" },
+    { url: "https://drop.example.com/api/queue?direction=pc_to_phone", method: "GET", mode: "cors" },
+    { url: "https://drop.example.com/api/items/123/ack", method: "POST", mode: "cors" },
+  ];
+
+  for (const tc of apiCases) {
+    const dispatched = await harness.dispatchFetch(tc);
+    assert.equal(dispatched.response, null, `${tc.method} ${tc.url} must not call respondWith`);
     assert.equal(dispatched.waitUntilCount, 0);
   }
   assert.equal(fetchCalled, 0);

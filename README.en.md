@@ -2,9 +2,9 @@
 
 **English** | [简体中文](README.md)
 
-> A self-hosted, warm-editorial **phone-to-PC drop inbox** for transferring links (Douyin, WeChat Channels/Articles, Bilibili, Xiaohongshu, Kuaishou), notes, lossless photos, and up to **250 MB** videos from **iPhone / Android** to **Windows** — even when your PC is asleep.
+> A self-hosted, warm-editorial **two-way phone ↔ PC drop inbox** (`v1.1.0`) for transferring links (Douyin, WeChat Channels/Articles, Bilibili, Xiaohongshu, Kuaishou), notes, lossless photos, general files, and up to **250 MB** videos between **iPhone / Android** and **Windows** — even when your PC is asleep.
 >
-> Zero credit card required on Cloudflare (**Workers + D1 + KV**), **90-second one-time QR pairing**, **48 KB zero-Gradle Android APK**, **iOS PWA + Apple Shortcuts**, and a **Tauri v2 Windows desktop app** with local SQLite search and automatic cloud cleanup.
+> Zero credit card required on Cloudflare (**Workers + D1 + KV**), **90-second one-time QR pairing**, **~50 KB zero-Gradle Android APK** (zero-OOM byte-slice sharing + system `DownloadManager`), **iOS PWA + Apple Shortcuts**, and a **Tauri v2 Windows desktop app** (`127.0.0.1:43821`) with drag-and-drop / `Ctrl+V` PC-to-phone sending, local SQLite search, and automatic cloud cleanup.
 
 ---
 
@@ -12,7 +12,9 @@
 
 - **Zero-Card Cloudflare Free Stack**: Runs purely on **Cloudflare Workers + D1 + KV** — **no R2 required** (no credit card / PayPal binding). Enforces an **850 MiB** cloud staging guardrail, deletes chunks immediately on desktop ACK, and auto-expires stale items via 72-hour KV TTL.
 - **90-Second One-Time QR Pairing**: Click **「手机扫码连接」** on desktop to generate an offline vector SVG QR code backed by a single-use 90-second code in D1. Scan with iPhone/Android camera (or use the dedicated `desktopdrop://pair` deep link for the Android APK) — no manual token copying required.
-- **Memory-Safe Large Video Transfers (up to 250 MB)**: Both the PWA (`file.slice()`) and the native Android APK (`WebViewClient.shouldInterceptRequest` byte-range streaming) upload in **8 MiB sequential chunks** with per-chunk **SHA-256 verification**, exponential-backoff retries, and resumable state — zero crashes on iOS Safari or low-RAM Android devices.
+- **Two-Way Memory-Safe Large Transfers (Phone ↔ PC, up to 250 MB)**:
+  - **Phone → PC**: Both the PWA (`file.slice()`) and the native Android APK (`WebViewClient.shouldInterceptRequest` byte-range streaming) upload in **8 MiB sequential chunks** with per-chunk **SHA-256 verification**, retries, and resume.
+  - **PC → Phone**: Click **「发给手机」**, drag-and-drop any file onto the desktop window, or press **`Ctrl+V`** to paste screenshots/text directly. Phones receive items in the **「来自电脑」** inbox tab and save media/files via **60-second HMAC-signed streaming URLs** (no iOS Safari memory blow-up; Android APK automatically hands off to system `DownloadManager` into `Download/`).
 - **Rich Domestic Short-Video Link Cards (No Video Downloads)**:
   - Automatically cleans share copy and identifies **Douyin, WeChat Channels, WeChat Articles, Bilibili, Xiaohongshu, and Kuaishou**.
   - On Windows, the local enricher fetches titles, authors, and high-res covers directly (bypassing overseas proxies via `--no-proxy-server` / proxy-free HTTP agents) while strictly blocking media stream downloads.
@@ -26,7 +28,7 @@
 
 | Dimension | **phone-pc-drop** | WeChat File Transfer | LocalSend | R2 Web File Pools |
 | --- | --- | --- | --- | --- |
-| **Works when PC is off / on 5G** | ✅ Cloud relay + auto-sync on boot | ✅ WeChat servers | ❌ Same LAN & online only | ✅ Cloud relay |
+| **Two-way & offline-capable** | ✅ **Phone ↔ PC two-way**, works across 5G & sleep | ✅ WeChat servers | ❌ Same LAN & online only | ✅ Manual web pool |
 | **Lossless photos & ≤ 250 MB video** | ✅ Lossless + 8 MiB chunked SHA-256 | ❌ Heavily compressed | ✅ Lossless | ✅ Storage-dependent |
 | **Zero credit card on Cloudflare** | ✅ **D1 + KV free tier** | ✅ N/A | ✅ N/A | ❌ R2 requires card |
 | **Short-video link cover cards** | ✅ Cover, author, summary & search | ❌ Raw text clutter | ❌ Files only | ❌ Files only |

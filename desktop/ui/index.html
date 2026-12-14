@@ -65,6 +65,14 @@
                 <span id="syncStatusText">连接中…</span>
               </div>
 
+              <button id="sendToPhoneBtn" type="button" class="pill-btn pill-btn--send">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="6" y="2" width="12" height="20" rx="2.5" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M12 14V7m0 0-3 3m3-3 3 3" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>发给手机</span>
+              </button>
+
               <button id="syncNowBtn" type="button" class="pill-btn pill-btn--accent">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path
@@ -138,6 +146,9 @@
               </button>
               <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="text">
                 文本
+              </button>
+              <button type="button" class="cat-pill" role="tab" aria-selected="false" data-kind="outbox">
+                发给手机
               </button>
             </div>
             <span id="dropDirHint" class="drop-dir-hint" title=""></span>
@@ -413,6 +424,74 @@
         </div>
       </form>
     </dialog>
+
+    <!-- 发给手机弹窗 -->
+    <dialog id="sendDialog" class="confirm-dialog send-dialog" closedby="any" aria-labelledby="sendDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-group">
+          <span class="meta-tag">电脑 → 手机</span>
+          <h1 id="sendDialogTitle" class="dialog-title">发给手机</h1>
+        </div>
+        <button id="closeSendBtn" type="button" class="icon-close-btn" aria-label="关闭发给手机弹窗">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="send-body">
+        <div class="send-composer">
+          <textarea
+            id="sendTextInput"
+            class="send-textarea"
+            rows="3"
+            placeholder="输入文字、备忘或网页链接…（Ctrl+Enter 发送）"
+            aria-label="输入发给手机的文字或链接"
+          ></textarea>
+          <div class="send-composer-actions">
+            <button id="sendPickFilesBtn" type="button" class="pill-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 16V4m0 0-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span>选择文件 / 图片 / 视频，≤250 MB</span>
+            </button>
+            <input id="sendFileInput" type="file" multiple hidden />
+            <button id="sendTextBtn" type="button" class="pill-btn pill-btn--accent">
+              发送文字/链接
+            </button>
+          </div>
+          <p class="send-shortcut-hint">提示：也可在主界面直接拖拽文件或按 Ctrl+V 粘贴截图/文字发给手机</p>
+        </div>
+
+        <div id="sendProgressBox" class="send-progress-box" hidden>
+          <div class="send-progress-meta">
+            <span id="sendProgressLabel" class="send-progress-label">准备发送…</span>
+            <span id="sendProgressPct" class="send-progress-pct tabular">0%</span>
+          </div>
+          <div class="send-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="sendProgressFill" class="send-progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="outbox-section">
+          <div class="outbox-section-header">
+            <span class="outbox-section-title">云端发件箱（近 20 条）</span>
+            <button id="refreshOutboxBtn" type="button" class="pill-btn pill-btn--sm">刷新</button>
+          </div>
+          <div id="sendOutboxList" class="outbox-list" aria-live="polite"></div>
+          <p id="sendOutboxEmpty" class="outbox-empty" hidden>暂无发往手机的条目</p>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 全窗拖拽发给手机遮罩 -->
+    <div id="dropOverlay" class="drop-overlay" hidden aria-hidden="true">
+      <div class="drop-overlay-card">
+        <span class="drop-overlay-badge">电脑 → 手机</span>
+        <p class="drop-overlay-title">松手发给手机</p>
+        <p class="drop-overlay-sub">支持文件、图片、视频（单文件 ≤ 250 MB）</p>
+      </div>
+    </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

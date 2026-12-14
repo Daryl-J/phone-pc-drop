@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import http from "node:http";
@@ -49,9 +50,16 @@ function createTempEnv() {
 async function startMockCloudServer(handlers) {
   const state = {
     queueCalls: 0,
+    queueDirections: [],
     ackIds: [],
     chunkRequests: [],
     coverRequests: [],
+    createdItems: [],
+    uploadedChunks: new Map(),
+    chunkPutAttempts: new Map(),
+    completedIds: [],
+    recentDirections: [],
+    deletedIds: [],
   };
 
   const server = http.createServer(async (req, res) => {
@@ -67,15 +75,154 @@ async function startMockCloudServer(handlers) {
 
     if (pathname === "/api/queue" && req.method === "GET") {
       state.queueCalls += 1;
+      state.queueDirections.push(url.searchParams.get("direction"));
       if (handlers.onQueue) {
-        return handlers.onQueue(req, res, state);
+        return handlers.onQueue(req, res, state, url);
       }
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ items: handlers.items || [] }));
       return;
     }
 
+    if (pathname === "/api/items" && req.method === "POST") {
+      const contentType = String(req.headers["content-type"] || "");
+      if (contentType.includes("multipart/form-data")) {
+        const rawBuf = await new Promise((resolve, reject) => {
+          const chunks = [];
+          req.on("data", (c) => chunks.push(c));
+          req.on("end", () => resolve(Buffer.concat(chunks)));
+          req.on("error", reject);
+        });
+        const webReq = new Request("http://127.0.0.1/api/items", {
+          method: "POST",
+          headers: { "content-type": contentType },
+          body: rawBuf,
+        });
+        const form = await webReq.formData();
+        const fileEntry = form.get("file");
+        const fileBuf = Buffer.from(await fileEntry.arrayBuffer());
+        const item = {
+          id: `mp-${state.createdItems.length + 1}`,
+          direction: String(form.get("direction") || ""),
+          kind: String(form.get("kind") || ""),
+          filename: String(fileEntry.name || ""),
+          mimeType: String(fileEntry.type || ""),
+          totalBytes: fileBuf.byteLength,
+          status: "pending",
+          createdAt: Date.now(),
+        };
+        state.createdItems.push({ mode: "multipart", item, bytes: fileBuf });
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ item }));
+        return;
+      }
+
+      const bodyChunks = [];
+      for await (const c of req) bodyChunks.push(c);
+      const body = JSON.parse(Buffer.concat(bodyChunks).toString("utf8"));
+      if (body.mode === "chunked") {
+        const chunkSize = Number(body.chunkSize || 8388608);
+        const totalChunks = Math.ceil(body.totalBytes / chunkSize);
+        const item = {
+          id: `chk-${state.createdItems.length + 1}`,
+          direction: body.direction,
+          kind: body.kind,
+          filename: body.filename,
+          mimeType: body.mimeType,
+          totalBytes: body.totalBytes,
+          chunkSize,
+          totalChunks,
+          status: "uploading",
+          createdAt: Date.now(),
+        };
+        state.createdItems.push({ mode: "chunked", body, item });
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ item, chunkSize, totalChunks }));
+        return;
+      }
+
+      const item = {
+        id: `txt-${state.createdItems.length + 1}`,
+        direction: body.direction,
+        kind: body.url || (body.text && /^https?:\/\//.test(body.text)) ? "link" : "text",
+        textContent: body.text || "",
+        url: body.url || "",
+        status: "pending",
+        createdAt: Date.now(),
+      };
+      state.createdItems.push({ mode: "json", body, item });
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ item }));
+      return;
+    }
+
     const chunkMatch = pathname.match(/^\/api\/items\/([^/]+)\/chunks\/(\d+)$/);
+    if (chunkMatch && req.method === "PUT") {
+      const id = decodeURIComponent(chunkMatch[1]);
+      const index = Number(chunkMatch[2]);
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const buf = Buffer.concat(chunks);
+      const key = `${id}:${index}`;
+      const attempt = (state.chunkPutAttempts.get(key) || 0) + 1;
+      state.chunkPutAttempts.set(key, attempt);
+
+      if (handlers.onPutChunk) {
+        const customResp = await handlers.onPutChunk({
+          id,
+          index,
+          attempt,
+          buf,
+          headers: req.headers,
+        });
+        if (customResp) {
+          res.writeHead(customResp.status, { "content-type": "application/json" });
+          res.end(JSON.stringify(customResp.body || {}));
+          return;
+        }
+      }
+
+      const headerSha = String(req.headers["x-chunk-sha256"] || "").toLowerCase();
+      const actualSha = sha256Hex(buf);
+      if (!headerSha || headerSha !== actualSha) {
+        res.writeHead(422, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Chunk SHA-256 mismatch" }));
+        return;
+      }
+
+      state.uploadedChunks.set(key, { buf, sha256: actualSha });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, id, index, byteLength: buf.byteLength, sha256: actualSha }));
+      return;
+    }
+
+    const completeMatch = pathname.match(/^\/api\/items\/([^/]+)\/complete$/);
+    if (completeMatch && req.method === "POST") {
+      const id = decodeURIComponent(completeMatch[1]);
+      state.completedIds.push(id);
+      const entry = state.createdItems.find((x) => x.item.id === id);
+      const item = entry ? { ...entry.item, status: "pending" } : { id, status: "pending" };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ item }));
+      return;
+    }
+
+    if (pathname === "/api/recent" && req.method === "GET") {
+      state.recentDirections.push(url.searchParams.get("direction"));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ items: handlers.recentItems || [] }));
+      return;
+    }
+
+    const itemDeleteMatch = pathname.match(/^\/api\/items\/([^/]+)$/);
+    if (itemDeleteMatch && req.method === "DELETE") {
+      const id = decodeURIComponent(itemDeleteMatch[1]);
+      state.deletedIds.push(id);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, id }));
+      return;
+    }
+
     if (chunkMatch && req.method === "GET") {
       const id = decodeURIComponent(chunkMatch[1]);
       const index = Number(chunkMatch[2]);
@@ -182,6 +329,7 @@ test("syncOnce downloads multi-chunk video, verifies SHA-256, moves from .part t
 
     const result = await engine.syncOnce();
     assert.equal(result.ok, true);
+    assert.deepEqual(mock.state.queueDirections, ["phone_to_pc"]);
     assert.deepEqual(mock.state.ackIds, ["vid-1"]);
 
     const saved = env.store.getItem("vid-1");
@@ -525,6 +673,138 @@ test("syncOnce does not wedge mutex if onStatusChange throws synchronously", asy
     assert.notEqual(second.skipped, true);
     assert.equal(mock.state.queueCalls, 2);
     assert.ok(statusCalls >= 4);
+  } finally {
+    await mock.close();
+    env.cleanup();
+  }
+});
+
+test("sendToPhone handles text, url, multipart <=15 MiB (image & file), chunked >15 MiB with SHA-256 + retry, >250 MB local reject, listOutbox, and cancelOutbox", async () => {
+  const env = createTempEnv();
+  const recentSample = [
+    { id: "out-1", direction: "pc_to_phone", kind: "text", status: "pending", title: "备忘" },
+    { id: "out-2", direction: "pc_to_phone", kind: "file", status: "synced", filename: "doc.pdf" },
+  ];
+  let failChunk1Once = true;
+
+  const mock = await startMockCloudServer({
+    recentItems: recentSample,
+    onPutChunk({ index, attempt }) {
+      if (index === 1 && attempt === 1 && failChunk1Once) {
+        failChunk1Once = false;
+        return { status: 502, body: { error: "Temporary gateway error" } };
+      }
+      return null;
+    },
+  });
+
+  try {
+    // 1. Unconfigured handling (zero HTTP requests)
+    const unconfEngine = createSyncEngine({
+      config: { ...env.config, apiToken: "" },
+      store: env.store,
+    });
+    assert.deepEqual(await unconfEngine.listOutbox(), []);
+    await assert.rejects(() => unconfEngine.sendToPhone({ text: "hello" }), /尚未配置/);
+    await assert.rejects(() => unconfEngine.cancelOutbox("out-1"), /尚未配置/);
+
+    env.config.apiUrl = mock.baseUrl;
+    const engine = createSyncEngine({
+      config: env.config,
+      store: env.store,
+    });
+
+    // 2. Reject >250 MB locally BEFORE any HTTP call
+    const hugePath = path.join(env.root, "huge.bin");
+    writeFileSync(hugePath, "");
+    truncateSync(hugePath, 262144001);
+    await assert.rejects(
+      () => engine.sendToPhone({ filePath: hugePath, fileName: "huge.bin" }),
+      /250 MB/,
+    );
+    assert.equal(mock.state.createdItems.length, 0);
+
+    // 3. Text & link sendToPhone
+    const textItem = await engine.sendToPhone({ text: "记得带钥匙" });
+    assert.equal(textItem.direction, "pc_to_phone");
+    assert.equal(mock.state.createdItems[0].body.text, "记得带钥匙");
+    assert.equal(mock.state.createdItems[0].body.direction, "pc_to_phone");
+
+    const urlItem = await engine.sendToPhone({ url: "https://example.com/article" });
+    assert.equal(urlItem.direction, "pc_to_phone");
+    assert.equal(mock.state.createdItems[1].body.url, "https://example.com/article");
+    assert.equal(mock.state.createdItems[1].body.direction, "pc_to_phone");
+
+    // 4. Multipart <=15 MiB (kind: "file" for pdf and kind: "image" for png)
+    const pdfBytes = Buffer.from("%PDF-1.4\nhello");
+    const pdfItem = await engine.sendToPhone({
+      bytes: pdfBytes,
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+    });
+    assert.equal(pdfItem.direction, "pc_to_phone");
+    assert.equal(pdfItem.kind, "file");
+    assert.equal(pdfItem.filename, "report.pdf");
+    assert.deepEqual(mock.state.createdItems[2].bytes, pdfBytes);
+
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const pngItem = await engine.sendToPhone({
+      bytes: pngBytes,
+      fileName: "shot.png",
+      mimeType: "image/png",
+    });
+    assert.equal(pngItem.direction, "pc_to_phone");
+    assert.equal(pngItem.kind, "image");
+
+    // 5. Chunked >15 MiB from disk (17 MiB -> 8 + 8 + 1 MiB) with SHA-256, retry, and progress
+    const bigPath = path.join(env.root, "archive.zip");
+    const chunk0 = Buffer.alloc(8388608, 0x41);
+    const chunk1 = Buffer.alloc(8388608, 0x42);
+    const chunk2 = Buffer.alloc(1048576, 0x43);
+    writeFileSync(bigPath, Buffer.concat([chunk0, chunk1, chunk2]));
+
+    const progressEvents = [];
+    const chunkedItem = await engine.sendToPhone({
+      filePath: bigPath,
+      fileName: "archive.zip",
+      mimeType: "application/zip",
+      retryDelayMs: 1,
+      onProgress(p) {
+        progressEvents.push(p);
+      },
+    });
+
+    assert.equal(chunkedItem.direction, "pc_to_phone");
+    assert.equal(chunkedItem.kind, "file");
+    assert.equal(chunkedItem.status, "pending");
+    assert.equal(mock.state.createdItems[4].body.mode, "chunked");
+    assert.equal(mock.state.createdItems[4].body.direction, "pc_to_phone");
+    assert.equal(mock.state.createdItems[4].body.chunkSize, 8388608);
+    assert.equal(mock.state.chunkPutAttempts.get(`${chunkedItem.id}:1`), 2);
+    assert.deepEqual(mock.state.completedIds, [chunkedItem.id]);
+    assert.equal(
+      mock.state.uploadedChunks.get(`${chunkedItem.id}:0`).sha256,
+      sha256Hex(chunk0),
+    );
+    assert.equal(
+      mock.state.uploadedChunks.get(`${chunkedItem.id}:1`).sha256,
+      sha256Hex(chunk1),
+    );
+    assert.equal(
+      mock.state.uploadedChunks.get(`${chunkedItem.id}:2`).sha256,
+      sha256Hex(chunk2),
+    );
+    assert.ok(progressEvents.some((p) => p.phase === "init" && p.percent === 0));
+    assert.ok(progressEvents.some((p) => p.phase === "complete" && p.percent === 100));
+
+    // 6. listOutbox & cancelOutbox
+    const outbox = await engine.listOutbox();
+    assert.deepEqual(outbox, recentSample);
+    assert.deepEqual(mock.state.recentDirections, ["pc_to_phone"]);
+
+    const cancelRes = await engine.cancelOutbox("out-1");
+    assert.equal(cancelRes.ok, true);
+    assert.deepEqual(mock.state.deletedIds, ["out-1"]);
   } finally {
     await mock.close();
     env.cleanup();

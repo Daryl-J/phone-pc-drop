@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   createReadStream,
   existsSync,
@@ -6,6 +7,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { open as openFsFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 
@@ -26,6 +28,7 @@ const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 43821;
 const SSE_HEARTBEAT_MS = 25_000;
 const MAX_COVER_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_SEND_TO_PHONE_BYTES = 262144000; // 250 MB
 const MAX_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -53,6 +56,12 @@ const MIME_BY_EXT = {
   ".heic": "image/heic",
   ".heif": "image/heif",
   ".txt": "text/plain; charset=utf-8",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".csv": "text/csv; charset=utf-8",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
 };
 
 const COVER_EXT_BY_MIME = {
@@ -361,6 +370,295 @@ async function parseUploadedCover(req) {
     (COVER_MIME_BY_EXT[extFromName] ? extFromName : ".jpg");
 
   return { imageBuf, ext };
+}
+
+async function writeAllToFileHandle(handle, buf) {
+  let offset = 0;
+  while (offset < buf.byteLength) {
+    const { bytesWritten } = await handle.write(buf, offset, buf.byteLength - offset);
+    if (bytesWritten <= 0) {
+      throw new Error("Failed to write temporary upload file");
+    }
+    offset += bytesWritten;
+  }
+}
+
+async function streamRawUploadToTempFile(req, tmpPath, maxBytes) {
+  const declaredLen = Number(req.headers["content-length"]);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    const err = new Error("文件超过 250 MB 上限");
+    err.statusCode = 413;
+    throw err;
+  }
+
+  let totalBytes = 0;
+  const handle = await openFsFile(tmpPath, "w");
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxBytes) {
+        const err = new Error("文件超过 250 MB 上限");
+        err.statusCode = 413;
+        throw err;
+      }
+      if (buf.byteLength > 0) {
+        await writeAllToFileHandle(handle, buf);
+      }
+    }
+  } finally {
+    await handle.close().catch(() => {});
+  }
+
+  return totalBytes;
+}
+
+function parseMultipartPartHeaders(headerText) {
+  let name = "";
+  let filename = "";
+  let hasFilename = false;
+  let contentType = "";
+
+  for (const line of headerText.split(/\r?\n/)) {
+    const colonIdx = line.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const key = line.slice(0, colonIdx).trim().toLowerCase();
+    const val = line.slice(colonIdx + 1).trim();
+    if (key === "content-disposition") {
+      const nameMatch = val.match(/;\s*name="([^"]*)"/i);
+      if (nameMatch) name = nameMatch[1];
+
+      const extMatch = val.match(/;\s*filename\*=(?:UTF-8|utf-8)''([^;\s]+)/i);
+      if (extMatch) {
+        hasFilename = true;
+        try {
+          filename = decodeURIComponent(extMatch[1]);
+        } catch {
+          filename = extMatch[1];
+        }
+      } else {
+        const fileMatch = val.match(/;\s*filename="([^"]*)"/i);
+        if (fileMatch) {
+          hasFilename = true;
+          filename = fileMatch[1];
+        }
+      }
+    } else if (key === "content-type") {
+      contentType = val.split(";")[0].trim().toLowerCase();
+    }
+  }
+
+  return { name, filename, hasFilename, contentType };
+}
+
+async function streamMultipartUploadToTempFile(req, contentTypeHeader, tmpPath, maxFileBytes) {
+  const boundaryMatch = String(contentTypeHeader || "").match(
+    /boundary=(?:"([^"]+)"|([^;\s]+))/i,
+  );
+  const boundary = boundaryMatch ? (boundaryMatch[1] || boundaryMatch[2] || "").trim() : "";
+  if (!boundary) {
+    const err = new Error("Missing multipart boundary");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const declaredLen = Number(req.headers["content-length"]);
+  if (
+    Number.isFinite(declaredLen) &&
+    declaredLen > maxFileBytes + MAX_MULTIPART_OVERHEAD_BYTES * 4
+  ) {
+    const err = new Error("文件超过 250 MB 上限");
+    err.statusCode = 413;
+    throw err;
+  }
+
+  const firstDelimiter = Buffer.from(`--${boundary}`);
+  const nextDelimiter = Buffer.from(`\r\n--${boundary}`);
+  const headerEnd = Buffer.from("\r\n\r\n");
+
+  let state = "PREAMBLE";
+  let pending = Buffer.alloc(0);
+  let currentPart = null;
+  let fileHandle = null;
+  let fileOpened = false;
+  let fileBytes = 0;
+  let rawFileName = "";
+  let fileMime = "";
+  const fields = {};
+
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      pending = pending.length === 0 ? buf : Buffer.concat([pending, buf]);
+
+      let progress = true;
+      while (progress && state !== "DONE") {
+        progress = false;
+
+        if (state === "PREAMBLE") {
+          const idx = pending.indexOf(firstDelimiter);
+          if (idx === -1) {
+            const keep = Math.min(pending.length, firstDelimiter.length + 4);
+            pending = keep > 0 ? Buffer.from(pending.subarray(pending.length - keep)) : Buffer.alloc(0);
+            break;
+          }
+          const afterPos = idx + firstDelimiter.length;
+          if (pending.length < afterPos + 2) {
+            pending = Buffer.from(pending.subarray(idx));
+            break;
+          }
+          if (pending[afterPos] === 0x2d && pending[afterPos + 1] === 0x2d) {
+            state = "DONE";
+            pending = Buffer.alloc(0);
+            break;
+          }
+          if (pending[afterPos] === 0x0d && pending[afterPos + 1] === 0x0a) {
+            pending = Buffer.from(pending.subarray(afterPos + 2));
+            state = "HEADERS";
+            progress = true;
+            continue;
+          }
+          const err = new Error("Invalid multipart preamble delimiter");
+          err.statusCode = 400;
+          throw err;
+        }
+
+        if (state === "HEADERS") {
+          const idx = pending.indexOf(headerEnd);
+          if (idx === -1) {
+            if (pending.length > 64 * 1024) {
+              const err = new Error("Multipart headers too large");
+              err.statusCode = 400;
+              throw err;
+            }
+            break;
+          }
+          const meta = parseMultipartPartHeaders(pending.subarray(0, idx).toString("utf8"));
+          pending = Buffer.from(pending.subarray(idx + 4));
+
+          const treatAsFile = !fileOpened && (meta.hasFilename || meta.name === "file");
+          if (treatAsFile) {
+            fileOpened = true;
+            rawFileName = meta.filename || "upload.bin";
+            fileMime = meta.contentType || "";
+            fileHandle = await openFsFile(tmpPath, "w");
+            currentPart = { isFile: true, name: meta.name };
+          } else {
+            currentPart = {
+              isFile: false,
+              name: meta.name,
+              chunks: [],
+              byteLength: 0,
+            };
+          }
+          state = "BODY";
+          progress = true;
+          continue;
+        }
+
+        if (state === "BODY") {
+          const idx = pending.indexOf(nextDelimiter);
+          if (idx !== -1) {
+            const tail = pending.subarray(0, idx);
+            if (currentPart.isFile) {
+              fileBytes += tail.byteLength;
+              if (fileBytes > maxFileBytes) {
+                const err = new Error("文件超过 250 MB 上限");
+                err.statusCode = 413;
+                throw err;
+              }
+              if (tail.byteLength > 0) {
+                await writeAllToFileHandle(fileHandle, tail);
+              }
+              await fileHandle.close();
+              fileHandle = null;
+            } else {
+              currentPart.byteLength += tail.byteLength;
+              if (currentPart.byteLength > 256 * 1024) {
+                const err = new Error("Multipart text field too large");
+                err.statusCode = 413;
+                throw err;
+              }
+              if (tail.byteLength > 0) {
+                currentPart.chunks.push(Buffer.from(tail));
+              }
+              if (currentPart.name) {
+                fields[currentPart.name] = Buffer.concat(currentPart.chunks).toString("utf8");
+              }
+            }
+            currentPart = null;
+            pending = Buffer.from(pending.subarray(idx + nextDelimiter.length));
+            state = "BOUNDARY_TAIL";
+            progress = true;
+            continue;
+          }
+
+          const keepTail = nextDelimiter.length + 2;
+          const safeLen = pending.length - keepTail;
+          if (safeLen > 0) {
+            const slice = pending.subarray(0, safeLen);
+            if (currentPart.isFile) {
+              fileBytes += slice.byteLength;
+              if (fileBytes > maxFileBytes) {
+                const err = new Error("文件超过 250 MB 上限");
+                err.statusCode = 413;
+                throw err;
+              }
+              await writeAllToFileHandle(fileHandle, slice);
+            } else {
+              currentPart.byteLength += slice.byteLength;
+              if (currentPart.byteLength > 256 * 1024) {
+                const err = new Error("Multipart text field too large");
+                err.statusCode = 413;
+                throw err;
+              }
+              currentPart.chunks.push(Buffer.from(slice));
+            }
+            pending = Buffer.from(pending.subarray(safeLen));
+          }
+          break;
+        }
+
+        if (state === "BOUNDARY_TAIL") {
+          if (pending.length < 2) {
+            break;
+          }
+          if (pending[0] === 0x2d && pending[1] === 0x2d) {
+            state = "DONE";
+            pending = Buffer.alloc(0);
+            break;
+          }
+          if (pending[0] === 0x0d && pending[1] === 0x0a) {
+            pending = Buffer.from(pending.subarray(2));
+            state = "HEADERS";
+            progress = true;
+            continue;
+          }
+          const err = new Error("Invalid multipart boundary termination");
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+    }
+
+    if (state !== "DONE") {
+      const err = new Error("Incomplete multipart form payload");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    return {
+      hasFile: fileOpened,
+      fileBytes,
+      rawFileName,
+      fileMime,
+      fields,
+    };
+  } finally {
+    if (fileHandle !== null) {
+      await fileHandle.close().catch(() => {});
+    }
+  }
 }
 
 /**
@@ -811,6 +1109,213 @@ export function createDesktopServer({
           result,
           status: currentStatus(),
         });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/local/send-to-phone") {
+        if (!syncEngine || typeof syncEngine.sendToPhone !== "function") {
+          sendJson(res, 503, { error: "Sync engine unavailable" });
+          return;
+        }
+
+        const contentTypeHeader = String(req.headers["content-type"] || "");
+        const rawContentType = contentTypeHeader.split(";")[0].trim().toLowerCase();
+
+        if (rawContentType === "application/json") {
+          const rawBuf = await readRequestBuffer(req, 1024 * 1024);
+          let body;
+          try {
+            body = JSON.parse(rawBuf.toString("utf8"));
+          } catch {
+            sendJson(res, 400, { error: "Invalid JSON body" });
+            return;
+          }
+          if (!body || typeof body !== "object" || Array.isArray(body)) {
+            sendJson(res, 400, { error: "JSON body must be an object" });
+            return;
+          }
+
+          let item;
+          if (typeof body.localPath === "string" && body.localPath.trim() !== "") {
+            const mediaRoots = getAllowedMediaRoots();
+            let resolvedPath;
+            try {
+              resolvedPath = assertPathWithin(body.localPath, mediaRoots);
+            } catch {
+              sendJson(res, 403, { error: "Forbidden local path" });
+              return;
+            }
+            let stats;
+            try {
+              stats = statSync(resolvedPath);
+            } catch {
+              sendJson(res, 404, { error: "Local file not found" });
+              return;
+            }
+            if (!stats.isFile()) {
+              sendJson(res, 400, { error: "Local path is not a file" });
+              return;
+            }
+            const fileName = sanitizeFilename(
+              body.fileName || path.basename(resolvedPath),
+              "upload.bin",
+            );
+            const mimeType =
+              typeof body.mimeType === "string" && body.mimeType.trim()
+                ? body.mimeType.split(";")[0].trim().toLowerCase()
+                : mimeForFile(resolvedPath).split(";")[0].trim().toLowerCase();
+            item = await syncEngine.sendToPhone({
+              filePath: resolvedPath,
+              fileName,
+              mimeType,
+              title: body.title,
+              onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
+            });
+          } else {
+            const textVal = typeof body.text === "string" ? body.text.trim() : "";
+            const urlVal = typeof body.url === "string" ? body.url.trim() : "";
+            if (!textVal && !urlVal) {
+              sendJson(res, 400, { error: "text, url, or localPath is required" });
+              return;
+            }
+            item = await syncEngine.sendToPhone({
+              text: textVal || undefined,
+              url: urlVal || undefined,
+              title: typeof body.title === "string" ? body.title : undefined,
+            });
+          }
+
+          broadcast("outbox:updated", { item });
+          sendJson(res, 201, { ok: true, item });
+          return;
+        }
+
+        const tmpDir = path.join(config.dataDir, "tmp");
+        ensureDirs([tmpDir]);
+        const tmpPath = assertPathWithin(
+          path.join(tmpDir, `send-${Date.now()}-${randomUUID()}.tmp`),
+          [tmpDir],
+        );
+
+        try {
+          let item;
+          if (rawContentType === "multipart/form-data") {
+            const parsed = await streamMultipartUploadToTempFile(
+              req,
+              contentTypeHeader,
+              tmpPath,
+              MAX_SEND_TO_PHONE_BYTES,
+            );
+            if (parsed.hasFile) {
+              if (parsed.fileBytes <= 0) {
+                sendJson(res, 400, { error: "Uploaded file is empty" });
+                return;
+              }
+              const fileName = sanitizeFilename(parsed.rawFileName, "upload.bin");
+              const mimeType =
+                parsed.fileMime && parsed.fileMime !== "application/octet-stream"
+                  ? parsed.fileMime
+                  : mimeForFile(fileName, parsed.fileMime || "application/octet-stream")
+                      .split(";")[0]
+                      .trim()
+                      .toLowerCase();
+              item = await syncEngine.sendToPhone({
+                filePath: tmpPath,
+                fileName,
+                mimeType,
+                title: parsed.fields.title,
+                onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
+              });
+            } else {
+              const textVal =
+                typeof parsed.fields.text === "string"
+                  ? parsed.fields.text.trim()
+                  : "";
+              const urlVal =
+                typeof parsed.fields.url === "string"
+                  ? parsed.fields.url.trim()
+                  : "";
+              if (!textVal && !urlVal) {
+                sendJson(res, 400, { error: "Either file or text/url is required" });
+                return;
+              }
+              item = await syncEngine.sendToPhone({
+                text: textVal || undefined,
+                url: urlVal || undefined,
+                title: parsed.fields.title,
+              });
+            }
+          } else {
+            const rawName =
+              searchParams.get("name") || searchParams.get("filename") || "upload.bin";
+            const fileName = sanitizeFilename(rawName, "upload.bin");
+            const queryMime = String(searchParams.get("type") || "")
+              .split(";")[0]
+              .trim()
+              .toLowerCase();
+            const headerMime =
+              rawContentType && rawContentType !== "application/octet-stream"
+                ? rawContentType
+                : "";
+            const mimeType =
+              queryMime ||
+              headerMime ||
+              mimeForFile(fileName).split(";")[0].trim().toLowerCase();
+
+            const totalBytes = await streamRawUploadToTempFile(
+              req,
+              tmpPath,
+              MAX_SEND_TO_PHONE_BYTES,
+            );
+            if (totalBytes <= 0) {
+              sendJson(res, 400, { error: "Uploaded file is empty" });
+              return;
+            }
+            item = await syncEngine.sendToPhone({
+              filePath: tmpPath,
+              fileName,
+              mimeType,
+              onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
+            });
+          }
+
+          broadcast("outbox:updated", { item });
+          sendJson(res, 201, { ok: true, item });
+          return;
+        } finally {
+          rmSync(tmpPath, { force: true });
+        }
+      }
+
+      if (method === "GET" && pathname === "/api/local/outbox") {
+        if (!syncEngine || typeof syncEngine.listOutbox !== "function") {
+          sendJson(res, 503, { error: "Sync engine unavailable" });
+          return;
+        }
+        const result = await syncEngine.listOutbox();
+        const items = Array.isArray(result)
+          ? result
+          : Array.isArray(result?.items)
+            ? result.items
+            : [];
+        sendJson(res, 200, { ok: true, items });
+        return;
+      }
+
+      const outboxDeleteMatch = pathname.match(/^\/api\/local\/outbox\/([^/]+)$/);
+      if (outboxDeleteMatch && method === "DELETE") {
+        const id = decodeSegment(outboxDeleteMatch[1]);
+        if (!id) {
+          sendJson(res, 400, { error: "Invalid outbox item ID" });
+          return;
+        }
+        if (!syncEngine || typeof syncEngine.cancelOutbox !== "function") {
+          sendJson(res, 503, { error: "Sync engine unavailable" });
+          return;
+        }
+        await syncEngine.cancelOutbox(id);
+        broadcast("outbox:updated", { id, cancelled: true });
+        sendJson(res, 200, { ok: true, id });
         return;
       }
 

@@ -95,6 +95,31 @@
           </button>
         </section>
 
+        <div class="segmented-tabs" role="tablist" aria-label="传输方向">
+          <button
+            id="tabSendBtn"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="sendTabPanel"
+            class="segmented-tab is-active"
+          >
+            <span>发给电脑</span>
+          </button>
+          <button
+            id="tabInboxBtn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="inboxTabPanel"
+            class="segmented-tab"
+          >
+            <span>来自电脑</span>
+            <span id="inboxUnreadBadge" class="tab-badge tabular" hidden>0</span>
+          </button>
+        </div>
+
+        <div id="sendTabPanel" class="tab-panel" role="tabpanel" aria-labelledby="tabSendBtn">
         <section class="composer-card" aria-label="发送内容到桌面">
           <div class="composer-head">
             <div class="platform-indicator">
@@ -228,6 +253,31 @@
             <div class="empty-state">配置访问口令后即可查看云端同步状态</div>
           </div>
         </section>
+        </div>
+
+        <div id="inboxTabPanel" class="tab-panel" role="tabpanel" aria-labelledby="tabInboxBtn" hidden>
+          <section class="inbox-section" aria-label="来自电脑收件箱">
+            <div class="section-header">
+              <div class="section-title-group">
+                <h2 class="section-title">来自电脑</h2>
+                <span id="inboxCount" class="count-chip tabular">0</span>
+              </div>
+              <button id="refreshInboxBtn" type="button" class="pill-btn">
+                刷新
+              </button>
+            </div>
+            <div
+              id="inboxAlert"
+              class="inline-alert"
+              role="status"
+              aria-live="polite"
+              hidden
+            ></div>
+            <div id="inboxList" class="inbox-list">
+              <div class="empty-state">配置访问口令后即可接收电脑发来的内容</div>
+            </div>
+          </section>
+        </div>
       </main>
     </div>
 

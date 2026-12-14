@@ -3,9 +3,11 @@ package top.desktopdrop.app;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentResolver;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -16,6 +18,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.View;
@@ -24,6 +27,7 @@ import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsPromptResult;
@@ -31,6 +35,7 @@ import android.webkit.JsResult;
 import android.webkit.MimeTypeMap;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
+import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -827,18 +832,134 @@ public class MainActivity extends Activity {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                         String mimeType, long contentLength) {
-                if (url == null) {
-                    return;
-                }
-                try {
-                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(i);
-                } catch (Exception e) {
-                    toast("没有能打开此下载链接的应用");
-                }
+                handleWebViewDownload(url, userAgent, contentDisposition, mimeType);
             }
         });
+    }
+
+    private void handleWebViewDownload(String url, String userAgent,
+                                       String contentDisposition, String mimeType) {
+        if (url == null || url.trim().isEmpty()) {
+            return;
+        }
+        Uri uri = Uri.parse(url.trim());
+        if (!isSameServerOrigin(uri, currentServerUrl)) {
+            openExternalDownloadIfSafe(uri);
+            return;
+        }
+
+        String guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+        String rfc5987Name = extractRfc5987FileName(contentDisposition);
+        String safeFilename = sanitizeFileName(
+                rfc5987Name != null && !rfc5987Name.isEmpty() ? rfc5987Name : guessedName);
+        if (safeFilename == null) {
+            safeFilename = "download.bin";
+        }
+
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        if (dm == null) {
+            openExternalDownloadIfSafe(uri);
+            return;
+        }
+
+        String cookie = null;
+        try {
+            cookie = CookieManager.getInstance().getCookie(url);
+        } catch (Exception ignored) {
+        }
+
+        try {
+            DownloadManager.Request req = buildDownloadRequest(
+                    uri, userAgent, cookie, mimeType, safeFilename);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFilename);
+            dm.enqueue(req);
+            toast("已开始下载，完成后见通知栏");
+        } catch (SecurityException se) {
+            Log.w(TAG, "Public Downloads destination denied; using app Downloads", se);
+            try {
+                DownloadManager.Request fallbackReq = buildDownloadRequest(
+                        uri, userAgent, cookie, mimeType, safeFilename);
+                fallbackReq.setDestinationInExternalFilesDir(
+                        MainActivity.this, Environment.DIRECTORY_DOWNLOADS, safeFilename);
+                dm.enqueue(fallbackReq);
+                toast("已开始下载，完成后见通知栏");
+            } catch (Exception e2) {
+                Log.e(TAG, "DownloadManager fallback failed", e2);
+                openExternalDownloadIfSafe(uri);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "DownloadManager enqueue failed", e);
+            openExternalDownloadIfSafe(uri);
+        }
+    }
+
+    private DownloadManager.Request buildDownloadRequest(Uri uri, String userAgent, String cookie,
+                                                         String mimeType, String title) {
+        DownloadManager.Request req = new DownloadManager.Request(uri);
+        if (userAgent != null && !userAgent.trim().isEmpty()) {
+            req.addRequestHeader("User-Agent", userAgent.trim());
+        }
+        if (cookie != null && !cookie.isEmpty()) {
+            req.addRequestHeader("Cookie", cookie);
+        }
+        if (mimeType != null && !mimeType.trim().isEmpty()) {
+            req.setMimeType(mimeType.trim());
+        }
+        req.setTitle(title);
+        req.setDescription("桌面直传下载");
+        req.setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+        req.setAllowedOverMetered(true);
+        req.setAllowedOverRoaming(true);
+        return req;
+    }
+
+    private void openExternalDownloadIfSafe(Uri uri) {
+        String scheme = uri == null || uri.getScheme() == null
+                ? ""
+                : uri.getScheme().toLowerCase(Locale.US);
+        if (!"https".equals(scheme) && !"http".equals(scheme)) {
+            toast("已拦截不安全的下载链接");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, uri);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            toast("没有能打开此下载链接的应用");
+        }
+    }
+
+    private static String extractRfc5987FileName(String contentDisposition) {
+        if (contentDisposition == null || contentDisposition.isEmpty()) {
+            return null;
+        }
+        String lower = contentDisposition.toLowerCase(Locale.US);
+        int idx = lower.indexOf("filename*=");
+        if (idx < 0) {
+            return null;
+        }
+        String tail = contentDisposition.substring(idx + "filename*=".length()).trim();
+        int semi = tail.indexOf(';');
+        if (semi >= 0) {
+            tail = tail.substring(0, semi).trim();
+        }
+        if (tail.startsWith("\"") && tail.endsWith("\"") && tail.length() >= 2) {
+            tail = tail.substring(1, tail.length() - 1);
+        }
+        int tick = tail.indexOf("''");
+        if (tick >= 0) {
+            tail = tail.substring(tick + 2);
+        }
+        if (tail.isEmpty()) {
+            return null;
+        }
+        try {
+            return Uri.decode(tail);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void configureServiceWorkerInterception() {

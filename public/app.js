@@ -11,15 +11,28 @@ import {
   uploadDirectItem,
   uploadFileInChunks,
 } from "./uploader.js";
+import {
+  ackInboxItem,
+  canInlinePreview,
+  fetchInboxQueue,
+  getInboxFileBadge,
+  getInboxKindBadge,
+  getUnreadCount,
+  isSafeHttpUrl,
+  requestDownloadTicket,
+  resolveApiPath,
+} from "./inbox.js";
 
 const STORAGE_TOKEN_KEY = "desktop_drop_api_token";
 const SHARE_DB_NAME = "desktop-drop-share-v1";
 const SHARE_STORE_NAME = "pending";
 const SHARE_LATEST_KEY = "latest";
 const MAX_COVER_EDGE_PX = 1600;
+const INBOX_POLL_INTERVAL_MS = 15_000;
 
 const state = {
   token: "",
+  activeTab: "send",
   isClaimingPair: false,
   selectedFiles: [],
   thumbUrls: new Map(),
@@ -27,6 +40,14 @@ const state = {
   abortController: null,
   pendingResume: null,
   recentItems: [],
+  inboxItems: [],
+  inboxRenderedSignature: "",
+  isRefreshingInbox: false,
+  ackingInboxIds: new Set(),
+  downloadingInboxIds: new Set(),
+  previewLoadingIds: new Set(),
+  openPreviews: new Map(),
+  inboxPollTimer: null,
   usedBytes: 0,
   quotaBytes: 891289600,
   pendingCount: 0,
@@ -40,6 +61,12 @@ const els = {
   settingsBtn: document.getElementById("settingsBtn"),
   authBanner: document.getElementById("authBanner"),
   openSettingsFromBannerBtn: document.getElementById("openSettingsFromBannerBtn"),
+
+  tabSendBtn: document.getElementById("tabSendBtn"),
+  tabInboxBtn: document.getElementById("tabInboxBtn"),
+  inboxUnreadBadge: document.getElementById("inboxUnreadBadge"),
+  sendTabPanel: document.getElementById("sendTabPanel"),
+  inboxTabPanel: document.getElementById("inboxTabPanel"),
 
   platformBadge: document.getElementById("platformBadge"),
   detectedUrl: document.getElementById("detectedUrl"),
@@ -66,6 +93,11 @@ const els = {
   recentCount: document.getElementById("recentCount"),
   refreshRecentBtn: document.getElementById("refreshRecentBtn"),
   recentList: document.getElementById("recentList"),
+
+  inboxCount: document.getElementById("inboxCount"),
+  refreshInboxBtn: document.getElementById("refreshInboxBtn"),
+  inboxAlert: document.getElementById("inboxAlert"),
+  inboxList: document.getElementById("inboxList"),
 
   settingsDialog: document.getElementById("settingsDialog"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
@@ -854,7 +886,11 @@ async function handleSaveAndTestToken() {
       `连接成功 · 已用 ${formatBytes(state.usedBytes)} / ${formatBytes(state.quotaBytes)} · 待拉取 ${state.pendingCount} 条`,
       "success",
     );
-    await refreshRecentAndQuota({ silent: true });
+    await Promise.all([
+      refreshRecentAndQuota({ silent: true }),
+      refreshInbox({ silent: true, forceRender: true }),
+    ]);
+    startInboxPolling();
     showToast("口令已保存并连接成功");
   } catch (err) {
     setTokenTestStatus(err?.message || "连接测试失败", "danger");
@@ -864,12 +900,475 @@ async function handleSaveAndTestToken() {
 }
 
 async function copyTextSafe(text, okMessage) {
+  const value = String(text ?? "");
+  if (!value) {
+    showToast("暂无可复制内容");
+    return;
+  }
   try {
-    await navigator.clipboard.writeText(text);
-    showToast(okMessage);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(value);
+      showToast(okMessage);
+      return;
+    }
   } catch {
+    // Fall through to execCommand fallback
+  }
+
+  let copied = false;
+  const textarea = document.createElement("textarea");
+  textarea.value = value;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.top = "-9999px";
+  textarea.style.left = "-9999px";
+  textarea.style.fontSize = "16px";
+  document.body.appendChild(textarea);
+  try {
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, value.length);
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  } finally {
+    textarea.remove();
+  }
+
+  if (copied) {
+    showToast(okMessage);
+  } else {
     showToast("复制失败，请长按手动选择复制");
   }
+}
+
+function setInboxAlert(message = "", tone = "info") {
+  if (!message) {
+    els.inboxAlert.hidden = true;
+    els.inboxAlert.textContent = "";
+    return;
+  }
+  els.inboxAlert.dataset.tone = tone;
+  els.inboxAlert.textContent = message;
+  els.inboxAlert.hidden = false;
+}
+
+function updateInboxUnreadBadge() {
+  const unread = state.token ? getUnreadCount(state.inboxItems) : 0;
+  els.inboxUnreadBadge.textContent = String(unread);
+  els.inboxUnreadBadge.hidden = unread <= 0;
+  els.inboxCount.textContent = String(unread);
+}
+
+function computeInboxSignature(items) {
+  return JSON.stringify({
+    hasToken: Boolean(state.token),
+    items: (items || []).map((item) => [
+      item.id,
+      item.kind,
+      item.status,
+      item.platform,
+      item.title,
+      item.textContent,
+      item.url,
+      item.filename,
+      item.mimeType,
+      item.totalBytes,
+      item.totalChunks,
+      item.createdAt,
+    ]),
+  });
+}
+
+function renderInboxList({ force = false } = {}) {
+  updateInboxUnreadBadge();
+  const nextSig = computeInboxSignature(state.inboxItems);
+  if (!force && nextSig === state.inboxRenderedSignature) {
+    return;
+  }
+  state.inboxRenderedSignature = nextSig;
+
+  els.inboxList.replaceChildren();
+
+  if (!state.token) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "配置访问口令后即可接收电脑发来的内容";
+    els.inboxList.appendChild(empty);
+    return;
+  }
+
+  if (state.inboxItems.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "暂无来自电脑的内容，在电脑端点击「发给手机」即可推送到这里";
+    els.inboxList.appendChild(empty);
+    return;
+  }
+
+  for (const item of state.inboxItems) {
+    const card = document.createElement("article");
+    card.className = "inbox-card";
+
+    const head = document.createElement("div");
+    head.className = "inbox-card-head";
+
+    const badges = document.createElement("div");
+    badges.className = "inbox-card-badges";
+
+    const kindBadge = document.createElement("span");
+    kindBadge.className = "inbox-kind-badge";
+    kindBadge.dataset.kind = item.kind || "text";
+    kindBadge.textContent = getInboxKindBadge(item);
+    badges.appendChild(kindBadge);
+
+    if (item.kind === "image" || item.kind === "video" || item.kind === "file") {
+      const extBadge = getInboxFileBadge(item);
+      if (extBadge) {
+        const extTag = document.createElement("span");
+        extTag.className = "meta-tag";
+        extTag.textContent = extBadge;
+        badges.appendChild(extTag);
+      }
+      if (item.totalBytes > 0) {
+        const sizeTag = document.createElement("span");
+        sizeTag.className = "meta-tag tabular";
+        sizeTag.textContent = formatBytes(item.totalBytes);
+        badges.appendChild(sizeTag);
+      }
+    }
+
+    const timeEl = document.createElement("span");
+    timeEl.className = "inbox-time tabular";
+    timeEl.textContent = formatRelativeTime(item.createdAt);
+
+    head.appendChild(badges);
+    head.appendChild(timeEl);
+    card.appendChild(head);
+
+    if (item.kind === "text") {
+      if (item.title && item.textContent && item.title !== item.textContent) {
+        const titleEl = document.createElement("h3");
+        titleEl.className = "inbox-card-title";
+        titleEl.textContent = item.title;
+        card.appendChild(titleEl);
+      }
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "inbox-text-body";
+      bodyEl.textContent = item.textContent || item.title || "";
+      card.appendChild(bodyEl);
+    } else if (item.kind === "link") {
+      const titleEl = document.createElement("h3");
+      titleEl.className = "inbox-card-title";
+      titleEl.textContent = item.title || "网页链接";
+      card.appendChild(titleEl);
+
+      const urlEl = document.createElement("div");
+      urlEl.className = "inbox-link-url";
+      urlEl.textContent = item.url || item.textContent || "";
+      card.appendChild(urlEl);
+    } else {
+      const titleEl = document.createElement("h3");
+      titleEl.className = "inbox-card-title";
+      titleEl.textContent = item.filename || item.title || "未命名文件";
+      card.appendChild(titleEl);
+
+      if (item.mimeType || item.textContent) {
+        const metaRow = document.createElement("div");
+        metaRow.className = "inbox-file-meta";
+        if (item.mimeType) {
+          const mimeEl = document.createElement("span");
+          mimeEl.textContent = item.mimeType;
+          metaRow.appendChild(mimeEl);
+        }
+        if (item.textContent) {
+          const noteEl = document.createElement("span");
+          noteEl.textContent = item.textContent;
+          metaRow.appendChild(noteEl);
+        }
+        card.appendChild(metaRow);
+      }
+
+      const activePreview = state.openPreviews.get(item.id);
+      if (activePreview && canInlinePreview(item)) {
+        const previewBox = document.createElement("div");
+        previewBox.className = "inbox-preview-box";
+        if (activePreview.kind === "image") {
+          const img = document.createElement("img");
+          img.className = "inbox-preview-media inbox-preview-media--img";
+          img.src = activePreview.url;
+          img.alt = item.filename || item.title || "图片预览";
+          img.loading = "lazy";
+          previewBox.appendChild(img);
+        } else {
+          const video = document.createElement("video");
+          video.className = "inbox-preview-media";
+          video.src = activePreview.url;
+          video.controls = true;
+          video.playsInline = true;
+          video.preload = "metadata";
+          previewBox.appendChild(video);
+        }
+        card.appendChild(previewBox);
+      }
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "inbox-card-actions";
+
+    const actionGroup = document.createElement("div");
+    actionGroup.className = "inbox-action-group";
+
+    if (item.kind === "text") {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "inbox-action-btn inbox-action-btn--primary";
+      copyBtn.textContent = "复制";
+      copyBtn.addEventListener("click", () => {
+        void copyTextSafe(item.textContent || item.title || "", "已复制文本");
+      });
+      actionGroup.appendChild(copyBtn);
+    } else if (item.kind === "link") {
+      if (isSafeHttpUrl(item.url)) {
+        const openLink = document.createElement("a");
+        openLink.className = "inbox-action-btn inbox-action-btn--primary";
+        openLink.href = item.url.trim();
+        openLink.target = "_blank";
+        openLink.rel = "noopener noreferrer";
+        openLink.textContent = "打开";
+        actionGroup.appendChild(openLink);
+      } else {
+        const warnTag = document.createElement("span");
+        warnTag.className = "meta-tag";
+        warnTag.textContent = "非安全链接已拦截";
+        actionGroup.appendChild(warnTag);
+      }
+
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "inbox-action-btn";
+      copyBtn.textContent = "复制";
+      copyBtn.addEventListener("click", () => {
+        void copyTextSafe(item.url || item.textContent || "", "已复制链接");
+      });
+      actionGroup.appendChild(copyBtn);
+    } else {
+      if (canInlinePreview(item)) {
+        const isPreviewOpen = state.openPreviews.has(item.id);
+        const isLoadingPreview = state.previewLoadingIds.has(item.id);
+        const previewBtn = document.createElement("button");
+        previewBtn.type = "button";
+        previewBtn.className = "inbox-action-btn";
+        previewBtn.disabled = isLoadingPreview;
+        previewBtn.textContent = isLoadingPreview
+          ? "加载预览…"
+          : isPreviewOpen
+            ? "收起预览"
+            : "预览";
+        previewBtn.addEventListener("click", () => {
+          void handleTogglePreview(item);
+        });
+        actionGroup.appendChild(previewBtn);
+      }
+
+      const isDownloading = state.downloadingInboxIds.has(item.id);
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "inbox-action-btn inbox-action-btn--primary";
+      saveBtn.disabled = isDownloading;
+      saveBtn.textContent = isDownloading ? "准备下载…" : "保存到手机";
+      saveBtn.addEventListener("click", () => {
+        void handleDownloadInboxItem(item);
+      });
+      actionGroup.appendChild(saveBtn);
+    }
+
+    const isAcking = state.ackingInboxIds.has(item.id);
+    const ackBtn = document.createElement("button");
+    ackBtn.type = "button";
+    ackBtn.className = "inbox-ack-btn";
+    ackBtn.disabled = isAcking;
+    ackBtn.textContent = isAcking ? "清理中…" : "已取走，清理云端";
+    ackBtn.addEventListener("click", () => {
+      void handleAckInboxItem(item);
+    });
+
+    actions.appendChild(actionGroup);
+    actions.appendChild(ackBtn);
+    card.appendChild(actions);
+    els.inboxList.appendChild(card);
+  }
+}
+
+async function refreshInbox({ silent = true, forceRender = false } = {}) {
+  els.authBanner.hidden = Boolean(state.token) || state.isClaimingPair;
+  if (!state.token) {
+    state.inboxItems = [];
+    state.openPreviews.clear();
+    renderInboxList({ force: true });
+    return;
+  }
+  if (state.isRefreshingInbox) {
+    return;
+  }
+
+  state.isRefreshingInbox = true;
+  els.refreshInboxBtn.disabled = true;
+  try {
+    const data = await fetchInboxQueue({ token: state.token });
+    const items = Array.isArray(data.items) ? data.items : [];
+    const activeIds = new Set(items.map((item) => item.id));
+    for (const previewId of state.openPreviews.keys()) {
+      if (!activeIds.has(previewId)) {
+        state.openPreviews.delete(previewId);
+      }
+    }
+    state.inboxItems = items;
+    state.usedBytes = Number(data.usedBytes ?? state.usedBytes ?? 0);
+    state.quotaBytes = Number(data.quotaBytes ?? state.quotaBytes ?? 891289600);
+    state.pendingCount = Number(data.pendingCount ?? state.pendingCount ?? 0);
+    updateQuotaPill(data);
+    setInboxAlert("");
+    renderInboxList({ force: forceRender });
+    if (!silent) {
+      showToast("已刷新来自电脑收件箱");
+    }
+  } catch (err) {
+    updateQuotaPill({ errorState: err.status === 401 ? "口令无效" : "连接异常" });
+    if (!silent) {
+      setInboxAlert(err?.message || "刷新收件箱失败", "danger");
+    }
+  } finally {
+    state.isRefreshingInbox = false;
+    els.refreshInboxBtn.disabled = false;
+  }
+}
+
+async function handleTogglePreview(item) {
+  if (!state.token || state.previewLoadingIds.has(item.id)) return;
+  if (state.openPreviews.has(item.id)) {
+    state.openPreviews.delete(item.id);
+    renderInboxList({ force: true });
+    return;
+  }
+
+  setInboxAlert("");
+  state.previewLoadingIds.add(item.id);
+  renderInboxList({ force: true });
+  try {
+    const ticketRes = await requestDownloadTicket(item.id, { token: state.token });
+    const inlineUrl = resolveApiPath(ticketRes?.inlinePath);
+    if (!inlineUrl) {
+      throw new Error("服务端未返回有效的预览地址");
+    }
+    state.openPreviews.set(item.id, { kind: item.kind, url: inlineUrl });
+  } catch (err) {
+    setInboxAlert(err?.message || "加载预览失败", "danger");
+    if (err?.status === 404) {
+      void refreshInbox({ silent: true, forceRender: true });
+    }
+  } finally {
+    state.previewLoadingIds.delete(item.id);
+    renderInboxList({ force: true });
+  }
+}
+
+async function handleDownloadInboxItem(item) {
+  if (!state.token || state.downloadingInboxIds.has(item.id)) return;
+  setInboxAlert("");
+  state.downloadingInboxIds.add(item.id);
+  renderInboxList({ force: true });
+  try {
+    const ticketRes = await requestDownloadTicket(item.id, { token: state.token });
+    const downloadUrl = resolveApiPath(ticketRes?.downloadPath);
+    if (!downloadUrl) {
+      throw new Error("服务端未返回有效的下载链接");
+    }
+
+    const link = document.createElement("a");
+    link.href = downloadUrl;
+    if (item.filename) {
+      link.download = item.filename;
+    }
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    if (typeof window.DesktopDropNative === "undefined") {
+      showToast("已触发浏览器下载");
+    }
+  } catch (err) {
+    setInboxAlert(err?.message || "发起下载失败", "danger");
+    if (err?.status === 404) {
+      void refreshInbox({ silent: true, forceRender: true });
+    }
+  } finally {
+    state.downloadingInboxIds.delete(item.id);
+    renderInboxList({ force: true });
+  }
+}
+
+async function handleAckInboxItem(item) {
+  if (!state.token || state.ackingInboxIds.has(item.id)) return;
+  setInboxAlert("");
+  state.ackingInboxIds.add(item.id);
+  renderInboxList({ force: true });
+  try {
+    await ackInboxItem(item.id, { token: state.token });
+    state.inboxItems = state.inboxItems.filter((entry) => entry.id !== item.id);
+    state.openPreviews.delete(item.id);
+    showToast("已确认取走并清理云端");
+    renderInboxList({ force: true });
+    await refreshRecentAndQuota({ silent: true });
+  } catch (err) {
+    setInboxAlert(err?.message || "清理云端失败", "danger");
+    if (err?.status === 404) {
+      state.inboxItems = state.inboxItems.filter((entry) => entry.id !== item.id);
+      state.openPreviews.delete(item.id);
+    }
+  } finally {
+    state.ackingInboxIds.delete(item.id);
+    renderInboxList({ force: true });
+  }
+}
+
+function switchTab(tab) {
+  const next = tab === "inbox" ? "inbox" : "send";
+  state.activeTab = next;
+  const isSend = next === "send";
+
+  els.tabSendBtn.classList.toggle("is-active", isSend);
+  els.tabSendBtn.setAttribute("aria-selected", isSend ? "true" : "false");
+  els.tabInboxBtn.classList.toggle("is-active", !isSend);
+  els.tabInboxBtn.setAttribute("aria-selected", !isSend ? "true" : "false");
+
+  els.sendTabPanel.hidden = !isSend;
+  els.inboxTabPanel.hidden = isSend;
+
+  if (state.token) {
+    void refreshInbox({ silent: true });
+  }
+}
+
+function stopInboxPolling() {
+  if (state.inboxPollTimer !== null) {
+    clearInterval(state.inboxPollTimer);
+    state.inboxPollTimer = null;
+  }
+}
+
+function startInboxPolling() {
+  stopInboxPolling();
+  if (!state.token || document.visibilityState === "hidden") {
+    return;
+  }
+  state.inboxPollTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && state.token) {
+      void refreshInbox({ silent: true });
+    }
+  }, INBOX_POLL_INTERVAL_MS);
 }
 
 function wireEvents() {
@@ -948,13 +1447,22 @@ function wireEvents() {
   els.quotaPill.addEventListener("click", () => {
     if (!state.token) {
       openSettingsDialog();
+    } else if (state.activeTab === "inbox") {
+      void refreshInbox({ silent: false });
     } else {
-      refreshRecentAndQuota({ silent: false });
+      void refreshRecentAndQuota({ silent: false });
     }
   });
 
+  els.tabSendBtn.addEventListener("click", () => switchTab("send"));
+  els.tabInboxBtn.addEventListener("click", () => switchTab("inbox"));
+
   els.refreshRecentBtn.addEventListener("click", () => {
-    refreshRecentAndQuota({ silent: false });
+    void refreshRecentAndQuota({ silent: false });
+  });
+
+  els.refreshInboxBtn.addEventListener("click", () => {
+    void refreshInbox({ silent: false });
   });
 
   els.settingsBtn.addEventListener("click", openSettingsDialog);
@@ -985,10 +1493,14 @@ function wireEvents() {
   els.clearTokenBtn.addEventListener("click", () => {
     state.token = "";
     writeStoredToken("");
+    stopInboxPolling();
+    state.inboxItems = [];
+    state.openPreviews.clear();
     els.tokenInput.value = "";
     syncSettingsDrawerState();
     setTokenTestStatus("已清除本地口令", "info");
-    refreshRecentAndQuota({ silent: true });
+    renderInboxList({ force: true });
+    void refreshRecentAndQuota({ silent: true });
   });
 
   els.copyCurrentTokenBtn.addEventListener("click", () => {
@@ -1259,7 +1771,11 @@ async function claimPairingCodeOnLoad(pairCode) {
       // refreshRecentAndQuota below handles status update
     }
 
-    await refreshRecentAndQuota({ silent: true });
+    await Promise.all([
+      refreshRecentAndQuota({ silent: true }),
+      refreshInbox({ silent: true, forceRender: true }),
+    ]);
+    startInboxPolling();
     setComposerAlert("扫码配对成功，已自动连接电脑桌面直传", "success");
     showToast("扫码配对成功");
   } catch (err) {
@@ -1300,6 +1816,16 @@ async function init() {
   window.addEventListener("desktopdrop:native-share", () => {
     void consumeAndroidNativeShare();
   });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      if (state.token) {
+        void refreshInbox({ silent: true });
+      }
+      startInboxPolling();
+    } else {
+      stopInboxPolling();
+    }
+  });
   syncSettingsDrawerState();
   syncComposerUi();
   registerServiceWorker();
@@ -1316,7 +1842,11 @@ async function init() {
   if (pairCode) {
     await claimPairingCodeOnLoad(pairCode);
   } else {
-    await refreshRecentAndQuota({ silent: true });
+    await Promise.all([
+      refreshRecentAndQuota({ silent: true }),
+      refreshInbox({ silent: true, forceRender: true }),
+    ]);
+    startInboxPolling();
   }
 }
 

@@ -27,6 +27,8 @@ const state = {
   pairData: null,
   pairMode: "web",
   pairCountdownTimer: null,
+  outboxItems: [],
+  sendingFiles: false,
 };
 
 const els = {
@@ -36,6 +38,7 @@ const els = {
   syncDot: document.getElementById("syncDot"),
   syncStatusText: document.getElementById("syncStatusText"),
   syncNowBtn: document.getElementById("syncNowBtn"),
+  sendToPhoneBtn: document.getElementById("sendToPhoneBtn"),
   openDropDirBtn: document.getElementById("openDropDirBtn"),
   pairQrBtn: document.getElementById("pairQrBtn"),
   settingsBtn: document.getElementById("settingsBtn"),
@@ -112,6 +115,21 @@ const els = {
   settingsStatusAlert: document.getElementById("settingsStatusAlert"),
   cancelSettingsBtn: document.getElementById("cancelSettingsBtn"),
   saveSettingsBtn: document.getElementById("saveSettingsBtn"),
+
+  sendDialog: document.getElementById("sendDialog"),
+  closeSendBtn: document.getElementById("closeSendBtn"),
+  sendTextInput: document.getElementById("sendTextInput"),
+  sendPickFilesBtn: document.getElementById("sendPickFilesBtn"),
+  sendFileInput: document.getElementById("sendFileInput"),
+  sendTextBtn: document.getElementById("sendTextBtn"),
+  sendProgressBox: document.getElementById("sendProgressBox"),
+  sendProgressLabel: document.getElementById("sendProgressLabel"),
+  sendProgressPct: document.getElementById("sendProgressPct"),
+  sendProgressFill: document.getElementById("sendProgressFill"),
+  refreshOutboxBtn: document.getElementById("refreshOutboxBtn"),
+  sendOutboxList: document.getElementById("sendOutboxList"),
+  sendOutboxEmpty: document.getElementById("sendOutboxEmpty"),
+  dropOverlay: document.getElementById("dropOverlay"),
 
   toast: document.getElementById("toast"),
 };
@@ -956,9 +974,13 @@ function renderTextCard(item) {
 }
 
 function renderGrid() {
+  if (state.kind === "outbox") {
+    renderOutboxGrid();
+    return;
+  }
   const visible = state.items.filter(matchesFilter);
   els.itemCountBadge.textContent = `${visible.length} 条`;
-  els.cardsGrid.innerHTML = "";
+  els.cardsGrid.replaceChildren();
 
   if (visible.length === 0) {
     els.cardsGrid.hidden = true;
@@ -992,7 +1014,359 @@ function renderGrid() {
   els.cardsGrid.appendChild(frag);
 }
 
+const MAX_UPLOAD_BYTES = 262144000;
+
+function outboxKindLabel(item) {
+  switch (item?.kind) {
+    case "image":
+      return "图片";
+    case "video":
+      return "视频";
+    case "file":
+      return "文件";
+    case "link":
+      return "链接";
+    default:
+      return "文本";
+  }
+}
+
+function outboxTitle(item) {
+  return (
+    item?.filename ||
+    item?.title ||
+    item?.url ||
+    item?.textContent ||
+    "未命名条目"
+  );
+}
+
+function outboxStatusText(item) {
+  return item?.status === "synced" ? "手机已取走" : "待手机取走";
+}
+
+function setSendProgress(visible, label = "", percent = 0) {
+  if (!visible) {
+    els.sendProgressBox.hidden = true;
+    els.sendProgressFill.style.inlineSize = "0%";
+    els.sendProgressPct.textContent = "0%";
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  els.sendProgressBox.hidden = false;
+  if (label) {
+    els.sendProgressLabel.textContent = label;
+  }
+  els.sendProgressPct.textContent = `${pct}%`;
+  els.sendProgressFill.style.inlineSize = `${pct}%`;
+}
+
+function renderOutboxList() {
+  els.sendOutboxList.replaceChildren();
+  const list = Array.isArray(state.outboxItems) ? state.outboxItems : [];
+  if (list.length === 0) {
+    els.sendOutboxEmpty.hidden = false;
+    return;
+  }
+  els.sendOutboxEmpty.hidden = true;
+
+  const frag = document.createDocumentFragment();
+  for (const item of list) {
+    const row = document.createElement("div");
+    row.className = "outbox-row";
+    row.dataset.id = item.id;
+
+    const main = document.createElement("div");
+    main.className = "outbox-row-main";
+
+    const top = document.createElement("div");
+    top.className = "outbox-row-top";
+
+    const kindTag = document.createElement("span");
+    kindTag.className = "meta-tag";
+    kindTag.textContent = outboxKindLabel(item);
+    top.appendChild(kindTag);
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "outbox-row-title";
+    titleEl.textContent = outboxTitle(item);
+    top.appendChild(titleEl);
+    main.appendChild(top);
+
+    const meta = document.createElement("div");
+    meta.className = "outbox-row-meta tabular";
+    const parts = [];
+    if (item.totalBytes > 0) parts.push(formatBytes(item.totalBytes));
+    const t = formatTime(item.createdAt);
+    if (t) parts.push(t);
+    meta.textContent = parts.join(" · ");
+    main.appendChild(meta);
+
+    row.appendChild(main);
+
+    const actions = document.createElement("div");
+    actions.className = "outbox-row-actions";
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = "outbox-status-badge";
+    statusBadge.dataset.status = item.status === "synced" ? "synced" : "pending";
+    statusBadge.textContent = outboxStatusText(item);
+    actions.appendChild(statusBadge);
+
+    if (item.status !== "synced") {
+      const cancelBtn = makeButton(
+        "撤回",
+        "pill-btn pill-btn--sm pill-btn--danger-ghost",
+        async () => {
+          cancelBtn.disabled = true;
+          try {
+            await cancelOutboxItem(item.id);
+          } finally {
+            cancelBtn.disabled = false;
+          }
+        },
+      );
+      actions.appendChild(cancelBtn);
+    }
+
+    row.appendChild(actions);
+    frag.appendChild(row);
+  }
+  els.sendOutboxList.appendChild(frag);
+}
+
+function renderOutboxGrid() {
+  const q = state.q.trim().toLowerCase();
+  const visible = (Array.isArray(state.outboxItems) ? state.outboxItems : []).filter(
+    (item) => {
+      if (!q) return true;
+      const hay = [item.title, item.filename, item.textContent, item.url]
+        .filter(Boolean)
+        .join("\n")
+        .toLowerCase();
+      return hay.includes(q);
+    },
+  );
+
+  els.itemCountBadge.textContent = `${visible.length} 条`;
+  els.cardsGrid.replaceChildren();
+
+  if (visible.length === 0) {
+    els.cardsGrid.hidden = true;
+    els.emptyState.hidden = false;
+    els.emptyTitle.textContent = q ? "没有匹配的发往手机记录" : "还没有发往手机的内容";
+    els.emptyDesc.textContent =
+      "点击顶栏「发给手机」、拖拽文件到窗口或直接 Ctrl+V 粘贴截图/文字即可发送到手机。";
+    return;
+  }
+
+  els.emptyState.hidden = true;
+  els.cardsGrid.hidden = false;
+
+  const frag = document.createDocumentFragment();
+  for (const item of visible) {
+    const card = document.createElement("article");
+    card.className = "drop-card";
+    card.dataset.kind = item.kind || "file";
+    card.dataset.id = item.id;
+
+    const body = document.createElement("div");
+    body.className = "card-body";
+
+    const kickerRow = document.createElement("div");
+    kickerRow.className = "card-kicker-row";
+
+    const tag = document.createElement("span");
+    tag.className = "meta-tag";
+    tag.textContent = outboxKindLabel(item);
+    kickerRow.appendChild(tag);
+
+    const statusBadge = document.createElement("span");
+    statusBadge.className = "outbox-status-badge";
+    statusBadge.dataset.status = item.status === "synced" ? "synced" : "pending";
+    statusBadge.textContent = outboxStatusText(item);
+    kickerRow.appendChild(statusBadge);
+    body.appendChild(kickerRow);
+
+    const title = document.createElement("h2");
+    title.className = "card-title";
+    title.textContent = outboxTitle(item);
+    body.appendChild(title);
+
+    const snippet = String(item.textContent || item.url || "").trim();
+    if (snippet && snippet !== title.textContent) {
+      const summary = document.createElement("p");
+      summary.className = "card-summary";
+      summary.textContent = snippet;
+      body.appendChild(summary);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "card-meta-row tabular";
+    const parts = [];
+    if (item.totalBytes > 0) parts.push(formatBytes(item.totalBytes));
+    const timeText = formatTime(item.createdAt);
+    if (timeText) parts.push(timeText);
+    meta.textContent = parts.join(" · ");
+    body.appendChild(meta);
+
+    card.appendChild(body);
+
+    const footer = document.createElement("div");
+    footer.className = "card-footer";
+    if (snippet) {
+      footer.appendChild(
+        makeButton("复制内容", "pill-btn pill-btn--sm", async () => {
+          const ok = await copyTextToClipboard(snippet);
+          showToast(ok ? "已复制内容" : "复制失败");
+        }),
+      );
+    }
+    const spacer = document.createElement("span");
+    spacer.className = "spacer";
+    footer.appendChild(spacer);
+
+    if (item.status !== "synced") {
+      footer.appendChild(
+        makeButton(
+          "撤回",
+          "pill-btn pill-btn--sm pill-btn--danger-ghost",
+          () => void cancelOutboxItem(item.id),
+        ),
+      );
+    }
+    card.appendChild(footer);
+    frag.appendChild(card);
+  }
+  els.cardsGrid.appendChild(frag);
+}
+
+async function loadOutbox() {
+  const data = await apiJson("/api/local/outbox");
+  state.outboxItems = Array.isArray(data?.items) ? data.items : [];
+  renderOutboxList();
+  if (state.kind === "outbox") {
+    renderGrid();
+  }
+  return state.outboxItems;
+}
+
+async function cancelOutboxItem(id) {
+  try {
+    await apiJson(`/api/local/outbox/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    showToast("已撤回并释放云端空间");
+    await loadOutbox();
+  } catch (err) {
+    showToast(err?.message || "撤回失败");
+  }
+}
+
+async function sendTextOrLinkToPhone(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) {
+    showToast("请输入文字或链接");
+    return false;
+  }
+  const data = await apiJson("/api/local/send-to-phone", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: trimmed }),
+  });
+  showToast(
+    data?.item?.kind === "link" ? "已发送链接到手机" : "已发送文字到手机",
+  );
+  await loadOutbox().catch(() => {});
+  return true;
+}
+
+async function uploadFilesToPhone(fileList) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (files.length === 0) return;
+  if (state.sendingFiles) {
+    showToast("正在上传其他文件，请稍候");
+    return;
+  }
+
+  state.sendingFiles = true;
+  els.sendPickFilesBtn.disabled = true;
+  let successCount = 0;
+
+  try {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i];
+      const fileName =
+        file.name && file.name.trim()
+          ? file.name.trim()
+          : `clipboard-${Date.now()}.png`;
+
+      if (file.size <= 0) {
+        showToast(`${fileName} 为空文件，已跳过`);
+        continue;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        showToast(`${fileName} 超过 250 MB 上限，已拦截`);
+        continue;
+      }
+
+      const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : "";
+      setSendProgress(true, `正在发送 ${prefix}${fileName}`, 5);
+      showToast(`正在发送 ${prefix}${fileName} 到手机…`);
+
+      const qs = new URLSearchParams({
+        name: fileName,
+        type: file.type || "",
+      });
+      const res = await fetch(`/api/local/send-to-phone?${qs.toString()}`, {
+        method: "POST",
+        body: file,
+      });
+      let json = null;
+      try {
+        json = await res.json();
+      } catch {
+        json = null;
+      }
+      if (!res.ok) {
+        throw new Error(json?.error || `发送 ${fileName} 失败 (${res.status})`);
+      }
+
+      successCount += 1;
+      setSendProgress(true, `已发送 ${fileName}`, 100);
+    }
+
+    if (successCount > 0) {
+      showToast(
+        successCount === 1
+          ? "已发送到手机，等待手机端取走"
+          : `已发送 ${successCount} 个文件到手机`,
+      );
+      await loadOutbox().catch(() => {});
+    }
+  } catch (err) {
+    showToast(err?.message || "发送到手机失败");
+  } finally {
+    state.sendingFiles = false;
+    els.sendPickFilesBtn.disabled = false;
+    setTimeout(() => {
+      if (!state.sendingFiles) {
+        setSendProgress(false);
+      }
+    }, 800);
+  }
+}
+
+function openSendDialog() {
+  els.sendDialog.showModal();
+  void loadOutbox().catch((err) => showToast(err?.message || "加载发件箱失败"));
+}
+
 async function loadItems() {
+  if (state.kind === "outbox") {
+    await loadOutbox();
+    return;
+  }
   const params = new URLSearchParams();
   if (state.kind) params.set("kind", state.kind);
   if (state.q.trim()) params.set("q", state.q.trim());
@@ -1219,6 +1593,24 @@ function connectSse() {
       // ignore malformed SSE payload
     }
   });
+
+  eventSource.addEventListener("outbox:updated", () => {
+    if (els.sendDialog.open || state.kind === "outbox") {
+      void loadOutbox().catch(() => {});
+    }
+  });
+
+  eventSource.addEventListener("outbox:progress", (evt) => {
+    try {
+      const p = JSON.parse(evt.data);
+      if (!els.sendProgressBox.hidden && typeof p?.percent === "number") {
+        const name = p.fileName ? `${p.fileName} · ` : "";
+        setSendProgress(true, `正在上传 ${name}${p.percent}%`, p.percent);
+      }
+    } catch {
+      // ignore malformed SSE payload
+    }
+  });
 }
 
 function bindEvents() {
@@ -1295,10 +1687,130 @@ function bindEvents() {
   });
 
   els.pairQrBtn.addEventListener("click", openPairDialog);
+  els.sendToPhoneBtn.addEventListener("click", openSendDialog);
   els.settingsBtn.addEventListener("click", () => void openSettingsDialog());
   els.openSettingsFromBannerBtn.addEventListener("click", () =>
     void openSettingsDialog(),
   );
+
+  // Send-to-phone dialog
+  enableClosedByFallback(els.sendDialog);
+  els.closeSendBtn.addEventListener("click", () => els.sendDialog.close());
+  els.refreshOutboxBtn.addEventListener("click", () => {
+    void loadOutbox().catch((err) => showToast(err?.message || "刷新发件箱失败"));
+  });
+  els.sendTextBtn.addEventListener("click", async () => {
+    els.sendTextBtn.disabled = true;
+    try {
+      const sent = await sendTextOrLinkToPhone(els.sendTextInput.value);
+      if (sent) {
+        els.sendTextInput.value = "";
+      }
+    } catch (err) {
+      showToast(err?.message || "发送失败");
+    } finally {
+      els.sendTextBtn.disabled = false;
+    }
+  });
+  els.sendTextInput.addEventListener("keydown", (evt) => {
+    if ((evt.ctrlKey || evt.metaKey) && evt.key === "Enter") {
+      evt.preventDefault();
+      els.sendTextBtn.click();
+    }
+  });
+  els.sendPickFilesBtn.addEventListener("click", () => {
+    els.sendFileInput.value = "";
+    els.sendFileInput.click();
+  });
+  els.sendFileInput.addEventListener("change", () => {
+    const files = els.sendFileInput.files;
+    if (files && files.length > 0) {
+      void uploadFilesToPhone(files);
+    }
+  });
+
+  // Whole-window drag-and-drop -> send to phone
+  let dragDepth = 0;
+  const hasDragFiles = (evt) =>
+    Array.from(evt.dataTransfer?.types || []).includes("Files");
+
+  window.addEventListener("dragenter", (evt) => {
+    if (!hasDragFiles(evt)) return;
+    evt.preventDefault();
+    dragDepth += 1;
+    els.dropOverlay.hidden = false;
+  });
+  window.addEventListener("dragover", (evt) => {
+    if (!hasDragFiles(evt)) return;
+    evt.preventDefault();
+    if (evt.dataTransfer) {
+      evt.dataTransfer.dropEffect = "copy";
+    }
+  });
+  window.addEventListener("dragleave", (evt) => {
+    if (!hasDragFiles(evt) && dragDepth === 0) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) {
+      els.dropOverlay.hidden = true;
+    }
+  });
+  window.addEventListener("drop", (evt) => {
+    if (!hasDragFiles(evt)) return;
+    evt.preventDefault();
+    dragDepth = 0;
+    els.dropOverlay.hidden = true;
+    const files = Array.from(evt.dataTransfer?.files || []);
+    if (files.length > 0) {
+      void uploadFilesToPhone(files);
+    }
+  });
+
+  // Global Ctrl+V paste -> send image/file or text directly to phone
+  document.addEventListener("paste", (evt) => {
+    const active = document.activeElement;
+    const tag = active?.tagName?.toLowerCase();
+    if (
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      active?.isContentEditable
+    ) {
+      return;
+    }
+    const openDialog = document.querySelector("dialog[open]");
+    if (openDialog && openDialog !== els.sendDialog) {
+      return;
+    }
+
+    const dt = evt.clipboardData;
+    if (!dt) return;
+
+    const pastedFiles = [];
+    if (dt.files && dt.files.length > 0) {
+      for (const f of dt.files) pastedFiles.push(f);
+    } else if (dt.items) {
+      for (const item of dt.items) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) pastedFiles.push(f);
+        }
+      }
+    }
+
+    if (pastedFiles.length > 0) {
+      evt.preventDefault();
+      void uploadFilesToPhone(pastedFiles);
+      return;
+    }
+
+    const pastedText = dt.getData("text/plain");
+    if (pastedText && pastedText.trim()) {
+      evt.preventDefault();
+      void sendTextOrLinkToPhone(pastedText).catch((err) =>
+        showToast(err?.message || "发送剪贴板内容失败"),
+      );
+    }
+  });
 
   // Pairing dialog
   enableClosedByFallback(els.pairDialog);

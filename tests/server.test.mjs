@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -600,6 +601,8 @@ test("Local action endpoints and static UI assets respond correctly", async () =
     );
     assert.match(htmlBody, /手机扫码连接/);
     assert.match(htmlBody, /设置/);
+    assert.match(htmlBody, /发给手机/);
+    assert.match(htmlBody, /松手发给手机/);
 
     // Reject dangerous javascript: URL scheme on open-external
     h.store.upsertItem({
@@ -786,6 +789,190 @@ test("POST /api/local/pair-code requires configured token and returns webUrl + a
     assert.equal(requests[0].url, "https://drop.example.com/api/pair/create");
     assert.equal(requests[0].init.method, "POST");
     assert.equal(requests[0].init.headers.authorization, "Bearer pair-secret-tok");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("POST /api/local/send-to-phone (JSON, streamed binary, streamed multipart, localPath guard), GET /api/local/outbox, and DELETE /api/local/outbox/:id", async () => {
+  const sendCalls = [];
+  const cancelCalls = [];
+  const outboxList = [
+    {
+      id: "out-1",
+      direction: "pc_to_phone",
+      kind: "text",
+      status: "pending",
+      textContent: "hello phone",
+      createdAt: 1700000000000,
+    },
+    {
+      id: "out-2",
+      direction: "pc_to_phone",
+      kind: "file",
+      status: "synced",
+      filename: "notes.pdf",
+      totalBytes: 1024,
+      createdAt: 1700000001000,
+    },
+  ];
+
+  const h = createTestHarness({
+    syncEngine: {
+      getStatus() {
+        return { running: false, polling: true, configured: true };
+      },
+      async syncOnce() {
+        return { ok: true };
+      },
+      async sendToPhone(payload) {
+        let capturedBytes = null;
+        if (payload.filePath) {
+          capturedBytes = readFileSync(payload.filePath);
+        }
+        const item = {
+          id: `sent-${sendCalls.length + 1}`,
+          direction: "pc_to_phone",
+          kind: payload.text ? "text" : "file",
+          status: "pending",
+          filename: payload.fileName || "",
+          mimeType: payload.mimeType || "",
+          textContent: payload.text || "",
+          createdAt: Date.now(),
+        };
+        sendCalls.push({ payload, capturedBytes, item });
+        return item;
+      },
+      async listOutbox() {
+        return outboxList;
+      },
+      async cancelOutbox(id) {
+        cancelCalls.push(id);
+        return { ok: true, id };
+      },
+    },
+  });
+
+  try {
+    const baseUrl = await h.start();
+
+    // Connect SSE to verify outbox:updated broadcasts
+    const sseController = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/local/events`, {
+      signal: sseController.signal,
+    });
+    const sseReader = sseRes.body.getReader();
+    await readSseUntil(sseReader, (txt) => txt.includes(":"));
+
+    // 1. JSON text send
+    const textRes = await fetch(`${baseUrl}/api/local/send-to-phone`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "下楼拿快递" }),
+    });
+    assert.equal(textRes.status, 201);
+    const textJson = await textRes.json();
+    assert.equal(textJson.ok, true);
+    assert.equal(textJson.item.id, "sent-1");
+    assert.equal(sendCalls[0].payload.text, "下楼拿快递");
+
+    const sseAfterSend = await readSseUntil(
+      sseReader,
+      (txt) => txt.includes("event: outbox:updated") && txt.includes('"sent-1"'),
+    );
+    assert.match(sseAfterSend, /event: outbox:updated/);
+
+    // 2. Streamed raw binary with ?name=...&type=...
+    const binPayload = Buffer.from("RAW-BINARY-PDF-CONTENT");
+    const binRes = await fetch(
+      `${baseUrl}/api/local/send-to-phone?name=${encodeURIComponent("bad:name?.pdf")}&type=${encodeURIComponent("application/pdf")}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: binPayload,
+      },
+    );
+    assert.equal(binRes.status, 201);
+    const binJson = await binRes.json();
+    assert.equal(binJson.item.filename, "bad_name_.pdf");
+    assert.equal(binJson.item.mimeType, "application/pdf");
+    assert.deepEqual(sendCalls[1].capturedBytes, binPayload);
+
+    // Temp file must be unlinked after request completes
+    const tmpDir = path.join(h.config.dataDir, "tmp");
+    assert.deepEqual(readdirSync(tmpDir), []);
+
+    // 3. Streamed multipart/form-data
+    const mpPayload = Buffer.from("MULTIPART-FILE-BYTES-12345");
+    const form = new FormData();
+    form.append(
+      "file",
+      new Blob([mpPayload], { type: "image/png" }),
+      "clip*photo.png",
+    );
+    const mpRes = await fetch(`${baseUrl}/api/local/send-to-phone`, {
+      method: "POST",
+      body: form,
+    });
+    assert.equal(mpRes.status, 201);
+    const mpJson = await mpRes.json();
+    assert.equal(mpJson.item.filename, "clip_photo.png");
+    assert.equal(mpJson.item.mimeType, "image/png");
+    assert.deepEqual(sendCalls[2].capturedBytes, mpPayload);
+    assert.deepEqual(readdirSync(tmpDir), []);
+
+    // 4. localPath inside allowed root vs traversal 403
+    const allowedFile = path.join(h.config.dropDir, "manual.pdf");
+    writeFileSync(allowedFile, "ALLOWED-LOCAL-FILE");
+    const allowedRes = await fetch(`${baseUrl}/api/local/send-to-phone`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ localPath: allowedFile }),
+    });
+    assert.equal(allowedRes.status, 201);
+    assert.equal(sendCalls[3].payload.filePath, allowedFile);
+    assert.deepEqual(sendCalls[3].capturedBytes, Buffer.from("ALLOWED-LOCAL-FILE"));
+
+    const outsideFile = path.join(h.root, "secret.txt");
+    writeFileSync(outsideFile, "TOP-SECRET");
+    const traversalRes = await fetch(`${baseUrl}/api/local/send-to-phone`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ localPath: outsideFile }),
+    });
+    assert.equal(traversalRes.status, 403);
+
+    const siblingTraversalRes = await fetch(`${baseUrl}/api/local/send-to-phone`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ localPath: path.join(h.config.dropDir, "..", "secret.txt") }),
+    });
+    assert.equal(siblingTraversalRes.status, 403);
+
+    // 5. GET /api/local/outbox
+    const outboxRes = await fetch(`${baseUrl}/api/local/outbox`);
+    assert.equal(outboxRes.status, 200);
+    const outboxJson = await outboxRes.json();
+    assert.equal(outboxJson.ok, true);
+    assert.deepEqual(outboxJson.items, outboxList);
+
+    // 6. DELETE /api/local/outbox/:id
+    const delRes = await fetch(`${baseUrl}/api/local/outbox/out-1`, {
+      method: "DELETE",
+    });
+    assert.equal(delRes.status, 200);
+    const delJson = await delRes.json();
+    assert.deepEqual(delJson, { ok: true, id: "out-1" });
+    assert.deepEqual(cancelCalls, ["out-1"]);
+
+    const sseAfterCancel = await readSseUntil(
+      sseReader,
+      (txt) => txt.includes("event: outbox:updated") && txt.includes('"cancelled":true'),
+    );
+    assert.match(sseAfterCancel, /"out-1"/);
+
+    sseController.abort();
+    await sseReader.cancel().catch(() => {});
   } finally {
     await h.cleanup();
   }
