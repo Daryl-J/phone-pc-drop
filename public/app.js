@@ -24,6 +24,9 @@ import {
 } from "./inbox.js";
 
 const STORAGE_TOKEN_KEY = "desktop_drop_api_token";
+const STORAGE_THEME_KEY = "dd-mobile-color-scheme";
+const THEME_COLOR_LIGHT = "#F9F7F4";
+const THEME_COLOR_DARK = "#161513";
 const SHARE_DB_NAME = "desktop-drop-share-v1";
 const SHARE_STORE_NAME = "pending";
 const SHARE_LATEST_KEY = "latest";
@@ -118,6 +121,10 @@ const els = {
   copyAuthHeaderBtn: document.getElementById("copyAuthHeaderBtn"),
   nativeServerSection: document.getElementById("nativeServerSection"),
   switchServerBtn: document.getElementById("switchServerBtn"),
+  themeModeGroup: document.getElementById("themeModeGroup"),
+  themeSystemLabel: document.getElementById("themeSystemLabel"),
+  themeColorLightMeta: document.getElementById("themeColorLightMeta"),
+  themeColorDarkMeta: document.getElementById("themeColorDarkMeta"),
   appVersionBadge: document.getElementById("appVersionBadge"),
   appUpdateHint: document.getElementById("appUpdateHint"),
   checkUpdateBtn: document.getElementById("checkUpdateBtn"),
@@ -177,6 +184,87 @@ function writeStoredToken(token) {
     }
   } catch {
     // Ignore storage quota / private mode restrictions
+  }
+}
+
+const darkMediaQuery =
+  typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+
+function readStoredTheme() {
+  try {
+    const val = localStorage.getItem(STORAGE_THEME_KEY);
+    return val === "light" || val === "dark" ? val : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function syncThemeControls(mode = readStoredTheme()) {
+  const sysIsDark = Boolean(darkMediaQuery?.matches);
+  if (els.themeSystemLabel) {
+    els.themeSystemLabel.textContent = sysIsDark ? "跟随系统（深色）" : "跟随系统（浅色）";
+  }
+  if (els.themeModeGroup) {
+    for (const btn of els.themeModeGroup.querySelectorAll(".theme-segmented-btn[data-theme-mode]")) {
+      btn.setAttribute("aria-checked", String(btn.dataset.themeMode === mode));
+    }
+  }
+}
+
+function syncThemeColorMeta(mode) {
+  const lightMeta = els.themeColorLightMeta;
+  const darkMeta = els.themeColorDarkMeta;
+  if (mode === "dark") {
+    if (lightMeta) lightMeta.content = THEME_COLOR_DARK;
+    if (darkMeta) darkMeta.content = THEME_COLOR_DARK;
+  } else if (mode === "light") {
+    if (lightMeta) lightMeta.content = THEME_COLOR_LIGHT;
+    if (darkMeta) darkMeta.content = THEME_COLOR_LIGHT;
+  } else {
+    if (lightMeta) lightMeta.content = THEME_COLOR_LIGHT;
+    if (darkMeta) darkMeta.content = THEME_COLOR_DARK;
+  }
+}
+
+function applyThemeMode(mode, { persist = true, announce = false } = {}) {
+  const safeMode = mode === "light" || mode === "dark" ? mode : "system";
+  const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+
+  document.documentElement.classList.add("theme-switching");
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      document.documentElement.classList.remove("theme-switching");
+    });
+  });
+
+  if (persist) {
+    try {
+      if (safeMode === "system") {
+        localStorage.removeItem(STORAGE_THEME_KEY);
+      } else {
+        localStorage.setItem(STORAGE_THEME_KEY, safeMode);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
+  if (colorSchemeMeta) {
+    colorSchemeMeta.content = safeMode === "system" ? "light dark" : safeMode;
+  }
+  syncThemeColorMeta(safeMode);
+  syncThemeControls(safeMode);
+
+  if (announce) {
+    const label =
+      safeMode === "dark"
+        ? "已切换至暖炭黑夜模式"
+        : safeMode === "light"
+          ? "已切换至暖白日间模式"
+          : `已恢复跟随系统（当前${darkMediaQuery?.matches ? "深色" : "浅色"}）`;
+    showToast(label);
   }
 }
 
@@ -868,6 +956,7 @@ function openSettingsDialog() {
   els.tokenInput.type = "password";
   els.toggleTokenVisBtn.textContent = "显示";
   setTokenTestStatus("");
+  applyThemeMode(readStoredTheme(), { persist: false, announce: false });
   syncSettingsDrawerState();
   els.shortcutApiUrl.textContent = `${window.location.origin}/api/items`;
   if (typeof els.settingsDialog.showModal === "function") {
@@ -902,7 +991,8 @@ async function handleSaveAndTestToken() {
     state.quotaBytes = Number(health.quotaBytes ?? 891289600);
     state.pendingCount = Number(health.pendingCount ?? 0);
     updateQuotaPill(health);
-    syncSettingsDrawerState();
+    applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+  syncSettingsDrawerState();
     setTokenTestStatus(
       `连接成功 · 已用 ${formatBytes(state.usedBytes)} / ${formatBytes(state.quotaBytes)} · 待拉取 ${state.pendingCount} 条`,
       "success",
@@ -1518,7 +1608,8 @@ function wireEvents() {
     state.inboxItems = [];
     state.openPreviews.clear();
     els.tokenInput.value = "";
-    syncSettingsDrawerState();
+    applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+  syncSettingsDrawerState();
     setTokenTestStatus("已清除本地口令", "info");
     renderInboxList({ force: true });
     void refreshRecentAndQuota({ silent: true });
@@ -1558,6 +1649,22 @@ function wireEvents() {
 
   els.checkUpdateBtn?.addEventListener("click", () => {
     void handleManualUpdateCheck();
+  });
+
+  els.themeModeGroup?.addEventListener("click", (evt) => {
+    const btn = evt.target.closest(".theme-segmented-btn[data-theme-mode]");
+    if (!btn) return;
+    applyThemeMode(btn.dataset.themeMode, { persist: true, announce: true });
+  });
+
+  darkMediaQuery?.addEventListener("change", () => {
+    syncThemeControls();
+  });
+
+  window.addEventListener("storage", (evt) => {
+    if (evt.key === STORAGE_THEME_KEY) {
+      applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+    }
   });
 }
 
@@ -1788,7 +1895,8 @@ async function claimPairingCodeOnLoad(pairCode) {
     state.token = String(res.token).trim();
     writeStoredToken(state.token);
     state.isClaimingPair = false;
-    syncSettingsDrawerState();
+    applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+  syncSettingsDrawerState();
 
     try {
       const health = await fetchHealth({ token: state.token });
@@ -1810,7 +1918,8 @@ async function claimPairingCodeOnLoad(pairCode) {
   } catch (err) {
     state.isClaimingPair = false;
     els.authBanner.hidden = Boolean(state.token);
-    syncSettingsDrawerState();
+    applyThemeMode(readStoredTheme(), { persist: false, announce: false });
+  syncSettingsDrawerState();
     setComposerAlert(
       err?.message || "配对码无效或已过期，请在电脑端重新点击扫码连接",
       "danger",
@@ -1960,6 +2069,7 @@ async function init() {
       stopInboxPolling();
     }
   });
+  applyThemeMode(readStoredTheme(), { persist: false, announce: false });
   syncSettingsDrawerState();
   syncComposerUi();
   registerServiceWorker();

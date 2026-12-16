@@ -10,8 +10,30 @@
     <meta name="description" content="暖白极简跨端发件台：从 iPhone 一键直传链接、图片、视频到 Windows 桌面" />
 
     <!-- Status Bar & iOS Home Screen PWA -->
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F7F4" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#F9F7F4" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      id="themeColorLightMeta"
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#F9F7F4"
+    />
+    <meta
+      id="themeColorDarkMeta"
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#161513"
+    />
+    <script>
+      try {
+        var cs = localStorage.getItem("dd-mobile-color-scheme");
+        if (cs === "light" || cs === "dark") {
+          document.querySelector('meta[name="color-scheme"]').content = cs;
+          var bg = cs === "dark" ? "#161513" : "#F9F7F4";
+          document.getElementById("themeColorLightMeta").content = bg;
+          document.getElementById("themeColorDarkMeta").content = bg;
+        }
+      } catch (e) {}
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -31,13 +53,13 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
                 <path
                   d="M5 15V17C5 18.657 6.343 20 8 20H16C17.657 20 19 18.657 19 17V15"
-                  stroke="#1C1B18"
+                  stroke="currentColor"
                   stroke-width="2"
                   stroke-linecap="round"
                 />
                 <path
                   d="M12 15V4M12 4L7.5 8.5M12 4L16.5 8.5"
-                  stroke="#2563EB"
+                  stroke="var(--accent)"
                   stroke-width="2.2"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -366,6 +388,44 @@
           <button id="switchServerBtn" type="button" class="secondary-btn">
             切换服务器地址
           </button>
+        </div>
+
+        <div class="sheet-section">
+          <span class="field-label">外观主题</span>
+          <div
+            id="themeModeGroup"
+            class="theme-segmented"
+            role="radiogroup"
+            aria-label="选择外观主题"
+          >
+            <button
+              type="button"
+              class="theme-segmented-btn"
+              role="radio"
+              aria-checked="true"
+              data-theme-mode="system"
+            >
+              <span id="themeSystemLabel">跟随系统</span>
+            </button>
+            <button
+              type="button"
+              class="theme-segmented-btn"
+              role="radio"
+              aria-checked="false"
+              data-theme-mode="light"
+            >
+              暖白日间
+            </button>
+            <button
+              type="button"
+              class="theme-segmented-btn"
+              role="radio"
+              aria-checked="false"
+              data-theme-mode="dark"
+            >
+              暖炭黑夜
+            </button>
+          </div>
         </div>
 
         <div class="sheet-section">
