@@ -365,7 +365,8 @@ function syncComposerUi() {
     els.sendBtn.textContent = "发送链接与封面截图";
   } else if (state.selectedFiles.length === 1 && !trimmed) {
     const f = state.selectedFiles[0];
-    const kindLabel = inferMediaKind(f) === "video" ? "视频" : "原图";
+    const kind = inferMediaKind(f);
+    const kindLabel = kind === "video" ? "视频" : kind === "image" ? "原图" : "文件";
     els.sendBtn.textContent = `发送${kindLabel} (${formatBytes(f.size)})`;
   } else if (state.selectedFiles.length > 1) {
     els.sendBtn.textContent = trimmed
@@ -421,7 +422,7 @@ function renderSelectedFiles() {
       const badge = document.createElement("span");
       badge.className = "file-kind-thumb";
       badge.textContent = (
-        extMatch ? extMatch[1] : kind === "image" ? "IMG" : "MP4"
+        extMatch ? extMatch[1] : kind === "image" ? "IMG" : kind === "video" ? "MP4" : "FILE"
       )
         .toUpperCase()
         .slice(0, 4);
@@ -433,7 +434,8 @@ function renderSelectedFiles() {
 
     const nameEl = document.createElement("span");
     nameEl.className = "file-name";
-    nameEl.textContent = file.name || (kind === "video" ? "相册视频" : "相册图片");
+    nameEl.textContent =
+      file.name || (kind === "video" ? "相册视频" : kind === "image" ? "相册图片" : "待传文件");
 
     const sizeEl = document.createElement("span");
     sizeEl.className = "file-size tabular";
@@ -445,7 +447,9 @@ function renderSelectedFiles() {
       const chunks = Math.ceil(file.size / LIMITS.CHUNK_SIZE);
       sizeEl.textContent = `${formatBytes(file.size)} · 将分 ${chunks} 片安全上传`;
     } else {
-      sizeEl.textContent = `${formatBytes(file.size)} · ${kind === "video" ? "小视频直传" : "原图直传"}`;
+      const directLabel =
+        kind === "video" ? "小视频直传" : kind === "image" ? "原图直传" : "文件直传";
+      sizeEl.textContent = `${formatBytes(file.size)} · ${directLabel}`;
     }
 
     meta.appendChild(nameEl);
@@ -566,6 +570,7 @@ function kindLabel(item) {
   }
   if (item.kind === "video") return "纯视频";
   if (item.kind === "image") return "原图";
+  if (item.kind === "file") return "文件";
   return "文本";
 }
 
