@@ -17,6 +17,7 @@ const VIEW_TITLES = Object.freeze({
   image: "图片",
   link: "平台链接",
   text: "文本",
+  file: "文件",
   outbox: "发给手机",
 });
 
@@ -27,6 +28,7 @@ const VIEW_ORDER = Object.freeze([
   "image",
   "link",
   "text",
+  "file",
   "outbox",
 ]);
 
@@ -85,6 +87,7 @@ const els = {
   navCountImage: document.getElementById("navCountImage"),
   navCountLink: document.getElementById("navCountLink"),
   navCountText: document.getElementById("navCountText"),
+  navCountFile: document.getElementById("navCountFile"),
   navCountOutbox: document.getElementById("navCountOutbox"),
 
   syncStatusPill: document.getElementById("syncStatusPill"),
@@ -634,11 +637,13 @@ function updateSidebarCounts() {
   let image = 0;
   let link = 0;
   let text = 0;
+  let file = 0;
 
   for (const item of state.allItems) {
     if (item.kind === "video") video += 1;
     else if (item.kind === "image") image += 1;
     else if (item.kind === "link") link += 1;
+    else if (item.kind === "file") file += 1;
     else text += 1;
   }
 
@@ -655,6 +660,7 @@ function updateSidebarCounts() {
   setNavBadge(els.navCountImage, image);
   setNavBadge(els.navCountLink, link);
   setNavBadge(els.navCountText, text);
+  setNavBadge(els.navCountFile, file);
   setNavBadge(els.navCountOutbox, pendingOutbox);
 }
 
@@ -964,7 +970,8 @@ function activeKindFilter() {
     state.activeView === "video" ||
     state.activeView === "image" ||
     state.activeView === "link" ||
-    state.activeView === "text"
+    state.activeView === "text" ||
+    state.activeView === "file"
   ) {
     return state.activeView;
   }
@@ -2592,7 +2599,7 @@ function bindEvents() {
       }
     }
 
-    // Alt+1..7 -> switch sidebar views
+    // Alt+1..8 -> switch sidebar views
     if (evt.altKey && !evt.ctrlKey && !evt.metaKey && !evt.shiftKey && !hasOpenDialog) {
       const idx = Number(evt.key) - 1;
       if (Number.isInteger(idx) && idx >= 0 && idx < VIEW_ORDER.length) {
