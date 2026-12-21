@@ -37,6 +37,7 @@ export async function startDesktopDaemon(overrides = {}) {
     config.dropDir,
     config.videosDir,
     config.imagesDir,
+    config.filesDir,
     config.dataDir,
     config.coversDir,
     config.previewsDir,

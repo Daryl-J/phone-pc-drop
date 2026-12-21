@@ -7,6 +7,7 @@ import {
   claimPairCode,
   computeBufferSha256Hex,
   detectShareInfo,
+  inferMediaKind,
   uploadDirectItem,
   uploadFileInChunks,
 } from "../public/uploader.js";
@@ -433,4 +434,25 @@ test("claimPairCode posts to /api/pair/claim without Bearer header and preserves
     }),
     /配对码无效或已过期/,
   );
+});
+
+test("inferMediaKind distinguishes video, image, and general file types cleanly", async () => {
+  assert.equal(inferMediaKind({ name: "clip.mov", type: "video/quicktime" }), "video");
+  assert.equal(inferMediaKind({ name: "photo.HEIC", type: "" }), "image");
+  assert.equal(inferMediaKind({ name: "exam.html", type: "text/html" }), "file");
+  assert.equal(inferMediaKind({ name: "notes.pdf", type: "" }), "file");
+
+  let capturedKind = "";
+  const pdfBlob = new Blob(["%PDF-1.4\n"], { type: "application/pdf" });
+  pdfBlob.name = "handout.pdf";
+  await uploadDirectItem({
+    file: pdfBlob,
+    token: "tok",
+    apiBase: "https://drop.example.com",
+    fetchImpl: async (_url, init) => {
+      capturedKind = String(init.body.get("kind") || "");
+      return Response.json({ item: { id: "f-1", kind: capturedKind } }, { status: 201 });
+    },
+  });
+  assert.equal(capturedKind, "file");
 });

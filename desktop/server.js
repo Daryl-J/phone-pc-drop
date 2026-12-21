@@ -751,6 +751,7 @@ export function createDesktopServer({
     config?.dropDir,
     config?.videosDir,
     config?.imagesDir,
+    config?.filesDir,
   ]);
   const getAllowedMediaRoots = () =>
     uniqueRoots([
@@ -758,6 +759,7 @@ export function createDesktopServer({
       config?.dropDir,
       config?.videosDir,
       config?.imagesDir,
+      config?.filesDir,
     ]);
   const allowedCoverRoots = uniqueRoots([config?.coversDir]);
   const allowedPreviewRoots = uniqueRoots([config?.previewsDir]);
@@ -1108,7 +1110,13 @@ export function createDesktopServer({
           config.dropDir = nextDropDir;
           config.videosDir = path.join(nextDropDir, "视频");
           config.imagesDir = path.join(nextDropDir, "图片");
-          ensureDirs([config.dropDir, config.videosDir, config.imagesDir]);
+          config.filesDir = path.join(nextDropDir, "文件");
+          ensureDirs([
+            config.dropDir,
+            config.videosDir,
+            config.imagesDir,
+            config.filesDir,
+          ]);
         }
 
         const liveApiUrl = String(config.apiUrl || "").trim().replace(/\/+$/, "");

@@ -140,10 +140,10 @@ export function formatBytes(bytes, options = {}) {
 }
 
 /**
- * Infers `'video'` or `'image'` from MIME type or filename extension.
+ * Infers `'video'`, `'image'`, or `'file'` from MIME type or filename extension.
  *
  * @param {{ type?: string, name?: string }} file
- * @returns {'video'|'image'}
+ * @returns {'video'|'image'|'file'}
  */
 export function inferMediaKind(file) {
   const mime = String(file?.type || "").trim().toLowerCase();
@@ -154,10 +154,13 @@ export function inferMediaKind(file) {
   if (mime.startsWith("image/")) {
     return "image";
   }
-  if (/\.(mp4|mov|m4v|webm|mkv)$/i.test(name)) {
+  if (/\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(name)) {
     return "video";
   }
-  return "image";
+  if (/\.(jpg|jpeg|png|gif|webp|bmp|heic|heif|avif)$/i.test(name)) {
+    return "image";
+  }
+  return "file";
 }
 
 /**
@@ -399,13 +402,17 @@ export async function uploadFileInChunks(file, options = {}) {
     Math.min(Number(chunkSize) || LIMITS.CHUNK_SIZE, LIMITS.CHUNK_SIZE),
   );
   const resolvedKind =
-    kind === "video" || kind === "image" ? kind : inferMediaKind(file);
+    kind === "video" || kind === "image" || kind === "file"
+      ? kind
+      : inferMediaKind(file);
   const filename =
     typeof file.name === "string" && file.name.trim()
       ? file.name.trim()
       : resolvedKind === "video"
         ? "video.mp4"
-        : "image.bin";
+        : resolvedKind === "image"
+          ? "image.bin"
+          : "upload.bin";
   const mimeType =
     typeof file.type === "string" && file.type.trim()
       ? file.type.trim()
@@ -684,6 +691,7 @@ export async function uploadDirectItem({
     form.append("cover", cover, cover.name || "cover.jpg");
   }
   if (file) {
+    form.append("kind", inferMediaKind(file));
     form.append("file", file, file.name || "upload.bin");
   }
 

@@ -446,11 +446,15 @@ export function createSyncEngine({
       fd = null;
 
       const targetDir =
-        item.kind === "video" ? config.videosDir : config.imagesDir;
-      const defaultExt = extFromMime(
-        item.mimeType,
-        item.kind === "video" ? ".mp4" : ".jpg",
-      );
+        item.kind === "video"
+          ? config.videosDir
+          : item.kind === "file"
+            ? config.filesDir || path.join(config.dropDir, "文件")
+            : config.imagesDir;
+      const defaultExt =
+        item.kind === "file"
+          ? ""
+          : extFromMime(item.mimeType, item.kind === "video" ? ".mp4" : ".jpg");
       let rawName = item.filename || item.title || `${item.id}${defaultExt}`;
       if (!path.extname(rawName) && defaultExt) {
         rawName = `${rawName}${defaultExt}`;
@@ -526,6 +530,7 @@ export function createSyncEngine({
         config.dropDir,
         config.videosDir,
         config.imagesDir,
+        config.filesDir || path.join(config.dropDir, "文件"),
         config.dataDir,
         config.coversDir,
         config.previewsDir,
@@ -577,7 +582,11 @@ export function createSyncEngine({
             coverPath = await downloadCover(apiUrl, item);
           }
 
-          if (item.kind === "video" || item.kind === "image") {
+          if (
+            item.kind === "video" ||
+            item.kind === "image" ||
+            item.kind === "file"
+          ) {
             const mediaResult = await downloadVerifiedMedia(apiUrl, item, tmpDir);
             localPath = mediaResult.destPath;
             fileSize = mediaResult.fileSize;
@@ -603,7 +612,8 @@ export function createSyncEngine({
               duration_sec: 0,
               width: 0,
               height: 0,
-              enrich_status: item.kind === "text" ? "done" : "pending",
+              enrich_status:
+                item.kind === "text" || item.kind === "file" ? "done" : "pending",
               enrich_error: "",
               created_at: item.createdAt,
               synced_at: Date.now(),

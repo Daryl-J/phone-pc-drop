@@ -1104,7 +1104,9 @@ function renderRecentCard(item) {
           ? isHeicImage(item)
             ? "HEIC 原图"
             : "原图"
-          : "文本便签";
+          : item.kind === "file"
+            ? "文件"
+            : "文本便签";
 
   if (item.kind === "image" && (!isHeicImage(item) || Boolean(item.preview_path))) {
     const img = document.createElement("img");
@@ -1152,7 +1154,7 @@ function renderRecentCard(item) {
       createEditorialPoster(item, {
         badgeLabel: platformLabel,
         footnote:
-          item.kind === "video" || item.kind === "image"
+          item.kind === "video" || item.kind === "image" || item.kind === "file"
             ? formatBytes(item.file_size)
             : item.kind === "text"
               ? formatTime(item.created_at)
@@ -1596,6 +1598,71 @@ function renderImageCard(item) {
   return card;
 }
 
+function renderFileCard(item) {
+  const card = document.createElement("article");
+  card.className = "drop-card";
+  card.dataset.kind = "file";
+  card.dataset.id = item.id;
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "text-note-trigger";
+  trigger.setAttribute("aria-label", `打开文件 ${displayTitle(item)}`);
+  trigger.addEventListener("click", () => handleOpenExternal(item));
+
+  const kickerRow = document.createElement("div");
+  kickerRow.className = "card-kicker-row";
+  const tag = document.createElement("span");
+  tag.className = "meta-tag";
+  const extMatch = String(item.original_filename || item.title || "").match(/\.([a-z0-9]{1,8})$/i);
+  tag.textContent = extMatch ? `文件 · ${extMatch[1].toUpperCase()}` : "文件";
+  kickerRow.appendChild(tag);
+
+  const timeSpan = document.createElement("span");
+  timeSpan.className = "card-meta-row tabular";
+  const metaParts = [];
+  if (item.file_size > 0) metaParts.push(formatBytes(item.file_size));
+  const timeText = formatTime(item.created_at);
+  if (timeText) metaParts.push(timeText);
+  timeSpan.textContent = metaParts.join(" · ");
+  kickerRow.appendChild(timeSpan);
+  trigger.appendChild(kickerRow);
+
+  const title = document.createElement("h2");
+  title.className = "card-title";
+  title.textContent = displayTitle(item);
+  trigger.appendChild(title);
+
+  if (item.mime_type) {
+    const sub = document.createElement("p");
+    sub.className = "card-summary";
+    sub.textContent = item.mime_type;
+    trigger.appendChild(sub);
+  }
+
+  card.appendChild(trigger);
+
+  const footer = document.createElement("div");
+  footer.className = "card-footer";
+  footer.appendChild(
+    makeButton("打开文件", "pill-btn pill-btn--sm", () => handleOpenExternal(item)),
+  );
+  footer.appendChild(
+    makeButton("在文件夹显示", "pill-btn pill-btn--sm", () => handleOpenFolder(item)),
+  );
+  const spacer = document.createElement("span");
+  spacer.className = "spacer";
+  footer.appendChild(spacer);
+  footer.appendChild(
+    makeButton("删除", "pill-btn pill-btn--sm pill-btn--danger-ghost", () =>
+      openDeleteDialog(item),
+    ),
+  );
+  card.appendChild(footer);
+
+  return card;
+}
+
 function renderTextCard(item) {
   const card = document.createElement("article");
   card.className = "drop-card";
@@ -1976,6 +2043,8 @@ function renderActiveView() {
       frag.appendChild(renderVideoCard(item));
     } else if (item.kind === "image") {
       frag.appendChild(renderImageCard(item));
+    } else if (item.kind === "file") {
+      frag.appendChild(renderFileCard(item));
     } else {
       frag.appendChild(renderTextCard(item));
     }

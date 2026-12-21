@@ -245,6 +245,11 @@ export function loadDesktopConfig(overrides = {}) {
       ? String(overrides.imagesDir)
       : path.join(dropDir, "图片"),
   );
+  const filesDir = path.resolve(
+    overrides.filesDir !== undefined
+      ? String(overrides.filesDir)
+      : path.join(dropDir, "文件"),
+  );
 
   const dbPath = path.resolve(
     overrides.dbPath !== undefined
@@ -286,6 +291,7 @@ export function loadDesktopConfig(overrides = {}) {
     dropDir,
     videosDir,
     imagesDir,
+    filesDir,
     dataDir,
     settingsPath,
     dbPath,

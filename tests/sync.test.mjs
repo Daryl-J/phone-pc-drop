@@ -904,4 +904,59 @@ test("sendToPhone retries transient direct-upload errors, infers HTML/Office MIM
   }
 });
 
+test("syncOnce downloads phone_to_pc general file (kind: 'file') into config.filesDir with SHA-256 verification and ACK", async () => {
+  const env = createTempEnv();
+  const docBytes = Buffer.from("<html><body>复习笔记</body></html>", "utf8");
+  const mock = await startMockCloudServer({
+    items: [
+      {
+        id: "file-doc-1",
+        kind: "file",
+        platform: "",
+        title: "复习笔记.html",
+        textContent: "",
+        url: "",
+        filename: "复习笔记.html",
+        mimeType: "text/html",
+        totalBytes: docBytes.byteLength,
+        chunkSize: docBytes.byteLength,
+        totalChunks: 1,
+        hasCoverChunk: false,
+        coverMime: "",
+        createdAt: 1700000009000,
+        chunks: [
+          {
+            index: 0,
+            byteLength: docBytes.byteLength,
+            sha256: sha256Hex(docBytes),
+          },
+        ],
+      },
+    ],
+    getChunk(id, index) {
+      return id === "file-doc-1" && index === 0 ? docBytes : null;
+    },
+  });
+
+  try {
+    env.config.apiUrl = mock.baseUrl;
+    const engine = createSyncEngine({
+      config: env.config,
+      store: env.store,
+    });
+    const res = await engine.syncOnce();
+    assert.equal(res.ok, true);
+    assert.deepEqual(mock.state.ackIds, ["file-doc-1"]);
+
+    const saved = env.store.getItem("file-doc-1");
+    assert.equal(saved.kind, "file");
+    assert.equal(saved.enrich_status, "done");
+    assert.equal(saved.local_path, path.join(env.config.filesDir, "复习笔记.html"));
+    assert.deepEqual(readFileSync(saved.local_path), docBytes);
+  } finally {
+    await mock.close();
+    env.cleanup();
+  }
+});
+
 
