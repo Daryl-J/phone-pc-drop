@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.md)
 
-> A self-hosted, warm-editorial **two-way phone ↔ PC drop inbox** (`v1.3.0`) for transferring links (Douyin, WeChat Channels/Articles, Bilibili, Xiaohongshu, Kuaishou), notes, lossless photos, general files, and up to **250 MB** videos between **iPhone / Android** and **Windows** — even when your PC is asleep.
+> A self-hosted, warm-editorial **two-way phone ↔ PC drop inbox** (`v1.3.1`) for transferring links (Douyin, WeChat Channels/Articles, Bilibili, Xiaohongshu, Kuaishou), notes, lossless photos, general files, and up to **250 MB** videos between **iPhone / Android** and **Windows** — even when your PC is asleep.
 >
 > Zero credit card required on Cloudflare (**Workers + D1 + KV**), **90-second one-time QR pairing**, **~50 KB zero-Gradle Android APK** (zero-OOM byte-slice sharing + system `DownloadManager`), **iOS PWA + Apple Shortcuts**, and a **Tauri v2 frameless Windows desktop app** (`127.0.0.1:43821`) with warm-editorial sidebar overview, **`Alt+Shift+D`** global wakeup, drag-and-drop / `Ctrl+V` PC-to-phone sending, local SQLite search, and automatic cloud cleanup.
 

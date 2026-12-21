@@ -732,6 +732,31 @@
           </div>
         </div>
 
+        <div class="settings-section">
+          <div class="settings-section-head">
+            <span class="settings-section-title">桌面端版本与更新</span>
+            <span id="settingsVersionBadge" class="meta-tag tabular">v1.3.1</span>
+          </div>
+          <div class="settings-update-row">
+            <span id="settingsUpdateHint" class="settings-help">可在线检查 GitHub Release 最新安装包</span>
+            <div class="settings-update-actions">
+              <button id="checkDesktopUpdateBtn" type="button" class="pill-btn pill-btn--sm">
+                检查更新
+              </button>
+              <a
+                id="openDesktopReleaseLink"
+                class="pill-btn pill-btn--sm pill-btn--accent"
+                href="https://github.com/Daryl-J/phone-pc-drop/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+                hidden
+              >
+                前往下载
+              </a>
+            </div>
+          </div>
+        </div>
+
         <div id="settingsStatusAlert" class="inline-banner" role="status" aria-live="polite" hidden></div>
 
         <div class="confirm-actions">
@@ -756,13 +781,16 @@
       </div>
 
       <div class="send-body">
-        <div class="send-composer">
+        <div id="sendComposer" class="send-composer">
+          <div class="send-drop-cue" aria-hidden="true">
+            <span class="send-drop-cue-pill">松手立即上传发给手机</span>
+          </div>
           <textarea
             id="sendTextInput"
             class="send-textarea"
             rows="3"
-            placeholder="输入文字、备忘或网页链接…（Ctrl+Enter 发送）"
-            aria-label="输入发给手机的文字或链接"
+            placeholder="输入文字、备忘或网页链接，或直接拖入文件到此处…（Ctrl+Enter 发送）"
+            aria-label="输入发给手机的文字或链接，或拖入文件"
           ></textarea>
           <div class="send-composer-actions">
             <button id="sendPickFilesBtn" type="button" class="pill-btn">
@@ -776,13 +804,20 @@
               发送文字/链接
             </button>
           </div>
-          <p class="send-shortcut-hint">提示：也可在主界面直接拖拽文件或按 Ctrl+V 粘贴截图/文字发给手机</p>
+          <p class="send-shortcut-hint">提示：可直接将文件拖入此框或主界面，或按 Ctrl+V 粘贴截图/文件/文字发给手机</p>
         </div>
+
+        <div id="sendStatusAlert" class="inline-banner" role="status" aria-live="polite" hidden></div>
 
         <div id="sendProgressBox" class="send-progress-box" hidden>
           <div class="send-progress-meta">
             <span id="sendProgressLabel" class="send-progress-label">准备发送…</span>
-            <span id="sendProgressPct" class="send-progress-pct tabular">0%</span>
+            <div class="send-progress-right">
+              <span id="sendProgressPct" class="send-progress-pct tabular">0%</span>
+              <button id="sendCancelUploadBtn" type="button" class="pill-btn pill-btn--sm pill-btn--danger-ghost" hidden>
+                取消
+              </button>
+            </div>
           </div>
           <div class="send-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div id="sendProgressFill" class="send-progress-fill"></div>

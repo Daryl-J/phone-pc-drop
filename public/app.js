@@ -257,6 +257,16 @@ function applyThemeMode(mode, { persist = true, announce = false } = {}) {
   syncThemeColorMeta(safeMode);
   syncThemeControls(safeMode);
 
+  const resolvedTheme =
+    safeMode === "system" ? (darkMediaQuery?.matches ? "dark" : "light") : safeMode;
+  if (typeof window.DesktopDropNative?.setThemeMode === "function") {
+    try {
+      window.DesktopDropNative.setThemeMode(resolvedTheme);
+    } catch {
+      // Ignore native bridge theme sync errors
+    }
+  }
+
   if (announce) {
     const label =
       safeMode === "dark"
@@ -1528,15 +1538,79 @@ function wireEvents() {
     els.mediaInput.click();
   });
 
-  els.mediaInput.addEventListener("change", () => {
-    const picked = Array.from(els.mediaInput.files || []);
-    els.mediaInput.value = "";
-    if (picked.length === 0) return;
+  const appendPickedFiles = (pickedFiles) => {
+    const valid = Array.from(pickedFiles || []).filter(Boolean);
+    if (valid.length === 0) return;
     state.pendingResume = null;
     hideProgressPanel();
     setComposerAlert("");
-    state.selectedFiles.push(...picked);
+    state.selectedFiles.push(...valid);
     renderSelectedFiles();
+  };
+
+  els.mediaInput.addEventListener("change", () => {
+    const picked = Array.from(els.mediaInput.files || []);
+    els.mediaInput.value = "";
+    appendPickedFiles(picked);
+  });
+
+  const composerCard = document.querySelector(".composer-card");
+  if (composerCard) {
+    let mobileDragDepth = 0;
+    const hasFiles = (evt) =>
+      Array.from(evt.dataTransfer?.types || []).includes("Files");
+    composerCard.addEventListener("dragenter", (evt) => {
+      if (!hasFiles(evt) || state.isUploading) return;
+      evt.preventDefault();
+      mobileDragDepth += 1;
+      composerCard.classList.add("is-dragover");
+    });
+    composerCard.addEventListener("dragover", (evt) => {
+      if (!hasFiles(evt) || state.isUploading) return;
+      evt.preventDefault();
+      if (evt.dataTransfer) {
+        evt.dataTransfer.dropEffect = "copy";
+      }
+    });
+    composerCard.addEventListener("dragleave", (evt) => {
+      if (!hasFiles(evt) && mobileDragDepth === 0) return;
+      mobileDragDepth = Math.max(0, mobileDragDepth - 1);
+      if (mobileDragDepth === 0) {
+        composerCard.classList.remove("is-dragover");
+      }
+    });
+    composerCard.addEventListener("drop", (evt) => {
+      if (!hasFiles(evt) || state.isUploading) return;
+      evt.preventDefault();
+      mobileDragDepth = 0;
+      composerCard.classList.remove("is-dragover");
+      const dropped = Array.from(evt.dataTransfer?.files || []);
+      if (dropped.length > 0) {
+        appendPickedFiles(dropped);
+      }
+    });
+  }
+
+  document.addEventListener("paste", (evt) => {
+    if (state.isUploading || state.activeTab !== "send") return;
+    if (els.settingsDialog.open) return;
+    const dt = evt.clipboardData;
+    if (!dt) return;
+    const pastedFiles = [];
+    if (dt.files && dt.files.length > 0) {
+      for (const f of dt.files) pastedFiles.push(f);
+    } else if (dt.items) {
+      for (const item of dt.items) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) pastedFiles.push(f);
+        }
+      }
+    }
+    if (pastedFiles.length > 0) {
+      evt.preventDefault();
+      appendPickedFiles(pastedFiles);
+    }
   });
 
   els.useAsCoverCheckbox.addEventListener("change", syncComposerUi);
@@ -1659,6 +1733,13 @@ function wireEvents() {
 
   darkMediaQuery?.addEventListener("change", () => {
     syncThemeControls();
+    if (readStoredTheme() === "system" && typeof window.DesktopDropNative?.setThemeMode === "function") {
+      try {
+        window.DesktopDropNative.setThemeMode(darkMediaQuery.matches ? "dark" : "light");
+      } catch {
+        // Ignore native bridge theme sync errors
+      }
+    }
   });
 
   window.addEventListener("storage", (evt) => {

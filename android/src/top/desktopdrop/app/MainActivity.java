@@ -14,6 +14,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetFileDescriptor;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.drawable.ColorDrawable;
@@ -112,6 +113,7 @@ public class MainActivity extends Activity {
     private static final long MAX_UPDATE_APK_BYTES = 20L * 1024L * 1024L;
 
     private static final int BG_WARM_WHITE = 0xFFF9F7F4;
+    private static final int BG_WARM_CHARCOAL = 0xFF161513;
     private static final int REQ_FILE_CHOOSER = 0x1001;
     private static final int REQ_UNKNOWN_SOURCES = 0x1002;
     private static final int MAX_SHARE_SESSIONS = 8;
@@ -149,15 +151,17 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        applyWindowChrome(BG_WARM_WHITE);
+        boolean initialDark = isSystemDarkMode();
+        int initialBg = initialDark ? BG_WARM_CHARCOAL : BG_WARM_WHITE;
+        applyWindowChrome(initialBg, !initialDark);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BG_WARM_WHITE);
+        root.setBackgroundColor(initialBg);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(BG_WARM_WHITE);
+        webView.setBackgroundColor(initialBg);
         webView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.addView(webView);
@@ -443,7 +447,7 @@ public class MainActivity extends Activity {
                 + "<meta name='viewport' content='width=device-width,initial-scale=1,viewport-fit=cover'>"
                 + "<title>桌面直传 · 连接服务</title>"
                 + "<style>"
-                + ":root{color-scheme:light;}"
+                + ":root{color-scheme:light dark;}"
                 + "*{box-sizing:border-box;}"
                 + "html,body{margin:0;min-height:100%;background:#F9F7F4;color:#1C1B18;"
                 + "font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;"
@@ -476,6 +480,19 @@ public class MainActivity extends Activity {
                 + "font-size:13px;line-height:1.6;color:#8C877D;}"
                 + "code{font-family:ui-monospace,Consolas,monospace;background:#F2EFEA;color:#1C1B18;"
                 + "padding:1px 5px;border-radius:5px;font-size:12px;}"
+                + "@media(prefers-color-scheme:dark){"
+                + "html,body{background:#161513;color:#F3EFE8;}"
+                + ".mark,.card{background:#23201C;border-color:#332F29;box-shadow:0 2px 12px rgba(0,0,0,.28);}"
+                + ".sub,label{color:#B8B1A5;}"
+                + "input{background:#161513;border-color:#4A443B;color:#F3EFE8;}"
+                + "input:focus{border-color:#60A5FA;background:#23201C;box-shadow:0 0 0 3px rgba(96,165,250,.22);}"
+                + ".btn--primary{background:#60A5FA;color:#161513;}"
+                + ".btn--secondary{background:#2D2924;color:#F3EFE8;border-color:#332F29;}"
+                + ".alert--danger{background:rgba(248,113,113,.15);color:#F87171;border-color:rgba(248,113,113,.35);}"
+                + ".alert--info{background:rgba(96,165,250,.16);color:#60A5FA;border-color:rgba(96,165,250,.36);}"
+                + ".hint{border-color:#332F29;color:#8F887C;}"
+                + "code{background:#2D2924;color:#F3EFE8;}"
+                + "}"
                 + "</style></head><body>"
                 + "<div class='wrap'>"
                 + "<div class='brand'>"
@@ -1071,7 +1088,7 @@ public class MainActivity extends Activity {
                 info.put("versionCode", getLocalVersionCode());
                 return info.toString();
             } catch (JSONException e) {
-                return "{\"versionName\":\"1.3.0\",\"versionCode\":3}";
+                return "{\"versionName\":\"1.3.1\",\"versionCode\":4}";
             }
         }
 
@@ -1081,6 +1098,17 @@ public class MainActivity extends Activity {
                 @Override
                 public void run() {
                     checkForAppUpdate(true);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setThemeMode(final String resolvedMode) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    boolean dark = "dark".equalsIgnoreCase(safeTrim(resolvedMode));
+                    applyThemeAppearance(dark);
                 }
             });
         }
@@ -1107,9 +1135,9 @@ public class MainActivity extends Activity {
         try {
             PackageManager pm = getPackageManager();
             PackageInfo pi = pm.getPackageInfo(getPackageName(), 0);
-            return pi.versionName == null ? "1.3.0" : pi.versionName;
+            return pi.versionName == null ? "1.3.1" : pi.versionName;
         } catch (Exception e) {
-            return "1.3.0";
+            return "1.3.1";
         }
     }
 
@@ -2020,8 +2048,21 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- UI & utility helpers
 
+    private boolean isSystemDarkMode() {
+        int nightFlags = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return nightFlags == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applyThemeAppearance(boolean dark) {
+        int bg = dark ? BG_WARM_CHARCOAL : BG_WARM_WHITE;
+        applyWindowChrome(bg, !dark);
+        if (webView != null) {
+            webView.setBackgroundColor(bg);
+        }
+    }
+
     @SuppressLint("InlinedApi")
-    private void applyWindowChrome(int bg) {
+    private void applyWindowChrome(int bg, boolean lightIcons) {
         Window window = getWindow();
         window.setBackgroundDrawable(new ColorDrawable(bg));
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -2032,12 +2073,15 @@ public class MainActivity extends Activity {
             if (controller != null) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(mask, mask);
+                controller.setSystemBarsAppearance(lightIcons ? mask : 0, mask);
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = 0;
+            if (lightIcons) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
             }
             window.getDecorView().setSystemUiVisibility(flags);
         }

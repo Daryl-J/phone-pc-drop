@@ -1,4 +1,4 @@
-const SHELL_CACHE = "desktop-drop-shell-v6";
+const SHELL_CACHE = "desktop-drop-shell-v7";
 const SHARE_DB_NAME = "desktop-drop-share-v1";
 const SHARE_STORE_NAME = "pending";
 const SHARE_LATEST_KEY = "latest";

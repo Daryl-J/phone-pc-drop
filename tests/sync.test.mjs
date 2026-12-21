@@ -811,4 +811,97 @@ test("sendToPhone handles text, url, multipart <=15 MiB (image & file), chunked 
   }
 });
 
+test("sendToPhone retries transient direct-upload errors, infers HTML/Office MIME types, emits non-zero initial progress, and aborts hung requests via requestTimeoutMs", async () => {
+  const env = createTempEnv();
+  try {
+    let directAttempts = 0;
+    const progressPercents = [];
+
+    const engine = createSyncEngine({
+      config: { ...env.config, apiUrl: "https://drop.example.test", apiToken: "tok" },
+      store: env.store,
+      requestTimeoutMs: 60,
+      transferTimeoutMs: 60,
+      async fetchImpl(url, init) {
+        if (String(url).endsWith("/api/items")) {
+          directAttempts += 1;
+          if (directAttempts === 1) {
+            return new Response(JSON.stringify({ error: "Upstream 502" }), {
+              status: 502,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          const form = await new Request(url, {
+            method: "POST",
+            headers: init.headers,
+            body: init.body,
+          }).formData();
+          const uploadedFile = form.get("file");
+          return new Response(
+            JSON.stringify({
+              item: {
+                id: "html-1",
+                direction: "pc_to_phone",
+                kind: "file",
+                filename: uploadedFile.name,
+                mimeType: uploadedFile.type,
+              },
+            }),
+            { status: 201, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      },
+    });
+
+    const item = await engine.sendToPhone({
+      bytes: Buffer.from("<h1>复习资料</h1>", "utf8"),
+      fileName: "英语B考试_复习与自测.html",
+      retryDelayMs: 1,
+      onProgress(p) {
+        progressPercents.push(p.percent);
+      },
+    });
+
+    assert.equal(directAttempts, 2);
+    assert.equal(item.filename, "英语B考试_复习与自测.html");
+    assert.equal(item.mimeType, "text/html");
+    assert.equal(progressPercents[0], 15);
+    assert.equal(progressPercents[progressPercents.length - 1], 100);
+
+    // Timeout verification: hung fetch must abort cleanly and release syncOnce mutex
+    const hungEngine = createSyncEngine({
+      config: { ...env.config, apiUrl: "https://drop.example.test", apiToken: "tok" },
+      store: env.store,
+      requestTimeoutMs: 40,
+      transferTimeoutMs: 40,
+      fetchImpl(_url, init) {
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener(
+            "abort",
+            () => {
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            },
+            { once: true },
+          );
+        });
+      },
+    });
+
+    const syncRes = await hungEngine.syncOnce();
+    assert.equal(syncRes.ok, false);
+    assert.match(syncRes.error, /超时/);
+    assert.equal(hungEngine.getStatus().running, false);
+
+    await assert.rejects(
+      () => hungEngine.sendToPhone({ text: "hello", maxRetries: 0 }),
+      /超时/,
+    );
+  } finally {
+    env.cleanup();
+  }
+});
+
 

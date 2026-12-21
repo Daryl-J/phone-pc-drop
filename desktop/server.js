@@ -44,15 +44,48 @@ const SSE_HEARTBEAT_MS = 25_000;
 const MAX_COVER_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_SEND_TO_PHONE_BYTES = 262144000; // 250 MB
 const MAX_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
+const GITHUB_LATEST_RELEASE_API =
+  "https://api.github.com/repos/Daryl-J/phone-pc-drop/releases/latest";
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 
+function parseSemverParts(raw) {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/^v/i, "")
+    .split("-")[0];
+  if (!/^\d+(\.\d+){0,2}$/.test(cleaned)) {
+    return null;
+  }
+  const parts = cleaned.split(".").map((n) => Number.parseInt(n, 10));
+  while (parts.length < 3) parts.push(0);
+  return parts;
+}
+
+function isNewerVersion(candidate, current) {
+  const a = parseSemverParts(candidate);
+  const b = parseSemverParts(current);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] > b[i]) return true;
+    if (a[i] < b[i]) return false;
+  }
+  return false;
+}
+
 const MIME_BY_EXT = {
   ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".markdown": "text/markdown; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".yaml": "application/yaml; charset=utf-8",
+  ".yml": "application/yaml; charset=utf-8",
   ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
   ".m4v": "video/mp4",
@@ -72,6 +105,18 @@ const MIME_BY_EXT = {
   ".txt": "text/plain; charset=utf-8",
   ".pdf": "application/pdf",
   ".zip": "application/zip",
+  ".7z": "application/x-7z-compressed",
+  ".rar": "application/vnd.rar",
+  ".tar": "application/x-tar",
+  ".gz": "application/gzip",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".epub": "application/epub+zip",
+  ".apk": "application/vnd.android.package-archive",
   ".csv": "text/csv; charset=utf-8",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
@@ -863,6 +908,69 @@ export function createDesktopServer({
         return;
       }
 
+      if (method === "GET" && pathname === "/api/local/check-update") {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 8000);
+        timer.unref?.();
+        try {
+          const releaseRes = await fetchFn(GITHUB_LATEST_RELEASE_API, {
+            method: "GET",
+            headers: {
+              accept: "application/vnd.github+json",
+              "user-agent": `DesktopDrop/${APP_VERSION}`,
+            },
+            signal: ac.signal,
+          });
+          if (!releaseRes.ok) {
+            sendJson(res, 200, {
+              ok: false,
+              currentVersion: APP_VERSION,
+              error: `检查更新返回 HTTP ${releaseRes.status}`,
+            });
+            return;
+          }
+          const release = await releaseRes.json();
+          const tagName = String(release?.tag_name || "").trim();
+          const latestVersion = tagName.replace(/^v/i, "");
+          const assets = Array.isArray(release?.assets) ? release.assets : [];
+          const setupAsset = assets.find((a) =>
+            typeof a?.name === "string" && /-setup\.exe$/i.test(a.name),
+          );
+          const releaseUrl =
+            typeof release?.html_url === "string" &&
+            release.html_url.startsWith("https://github.com/")
+              ? release.html_url
+              : "https://github.com/Daryl-J/phone-pc-drop/releases/latest";
+          const installerUrl =
+            typeof setupAsset?.browser_download_url === "string" &&
+            setupAsset.browser_download_url.startsWith("https://github.com/")
+              ? setupAsset.browser_download_url
+              : "";
+          sendJson(res, 200, {
+            ok: true,
+            currentVersion: APP_VERSION,
+            latestVersion: latestVersion || APP_VERSION,
+            hasUpdate: Boolean(latestVersion && isNewerVersion(latestVersion, APP_VERSION)),
+            releaseUrl,
+            installerUrl,
+          });
+        } catch (updateErr) {
+          sendJson(res, 200, {
+            ok: false,
+            currentVersion: APP_VERSION,
+            error:
+              updateErr?.name === "AbortError"
+                ? "连接 GitHub 超时"
+                : updateErr instanceof Error
+                  ? updateErr.message
+                  : "检查更新失败",
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/local/items") {
         const kind = searchParams.get("kind") || "";
         const q = searchParams.get("q") || "";
@@ -1140,76 +1248,90 @@ export function createDesktopServer({
           return;
         }
 
+        const requestAbort = new AbortController();
+        const onClientClose = () => {
+          if (!res.writableEnded) {
+            requestAbort.abort();
+          }
+        };
+        res.on("close", onClientClose);
+
         const contentTypeHeader = String(req.headers["content-type"] || "");
         const rawContentType = contentTypeHeader.split(";")[0].trim().toLowerCase();
 
         if (rawContentType === "application/json") {
-          const rawBuf = await readRequestBuffer(req, 1024 * 1024);
-          let body;
           try {
-            body = JSON.parse(rawBuf.toString("utf8"));
-          } catch {
-            sendJson(res, 400, { error: "Invalid JSON body" });
-            return;
-          }
-          if (!body || typeof body !== "object" || Array.isArray(body)) {
-            sendJson(res, 400, { error: "JSON body must be an object" });
-            return;
-          }
-
-          let item;
-          if (typeof body.localPath === "string" && body.localPath.trim() !== "") {
-            const mediaRoots = getAllowedMediaRoots();
-            let resolvedPath;
+            const rawBuf = await readRequestBuffer(req, 1024 * 1024);
+            let body;
             try {
-              resolvedPath = assertPathWithin(body.localPath, mediaRoots);
+              body = JSON.parse(rawBuf.toString("utf8"));
             } catch {
-              sendJson(res, 403, { error: "Forbidden local path" });
+              sendJson(res, 400, { error: "Invalid JSON body" });
               return;
             }
-            let stats;
-            try {
-              stats = statSync(resolvedPath);
-            } catch {
-              sendJson(res, 404, { error: "Local file not found" });
+            if (!body || typeof body !== "object" || Array.isArray(body)) {
+              sendJson(res, 400, { error: "JSON body must be an object" });
               return;
             }
-            if (!stats.isFile()) {
-              sendJson(res, 400, { error: "Local path is not a file" });
-              return;
-            }
-            const fileName = sanitizeFilename(
-              body.fileName || path.basename(resolvedPath),
-              "upload.bin",
-            );
-            const mimeType =
-              typeof body.mimeType === "string" && body.mimeType.trim()
-                ? body.mimeType.split(";")[0].trim().toLowerCase()
-                : mimeForFile(resolvedPath).split(";")[0].trim().toLowerCase();
-            item = await syncEngine.sendToPhone({
-              filePath: resolvedPath,
-              fileName,
-              mimeType,
-              title: body.title,
-              onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
-            });
-          } else {
-            const textVal = typeof body.text === "string" ? body.text.trim() : "";
-            const urlVal = typeof body.url === "string" ? body.url.trim() : "";
-            if (!textVal && !urlVal) {
-              sendJson(res, 400, { error: "text, url, or localPath is required" });
-              return;
-            }
-            item = await syncEngine.sendToPhone({
-              text: textVal || undefined,
-              url: urlVal || undefined,
-              title: typeof body.title === "string" ? body.title : undefined,
-            });
-          }
 
-          broadcast("outbox:updated", { item });
-          sendJson(res, 201, { ok: true, item });
-          return;
+            let item;
+            if (typeof body.localPath === "string" && body.localPath.trim() !== "") {
+              const mediaRoots = getAllowedMediaRoots();
+              let resolvedPath;
+              try {
+                resolvedPath = assertPathWithin(body.localPath, mediaRoots);
+              } catch {
+                sendJson(res, 403, { error: "Forbidden local path" });
+                return;
+              }
+              let stats;
+              try {
+                stats = statSync(resolvedPath);
+              } catch {
+                sendJson(res, 404, { error: "Local file not found" });
+                return;
+              }
+              if (!stats.isFile()) {
+                sendJson(res, 400, { error: "Local path is not a file" });
+                return;
+              }
+              const fileName = sanitizeFilename(
+                body.fileName || path.basename(resolvedPath),
+                "upload.bin",
+              );
+              const mimeType =
+                typeof body.mimeType === "string" && body.mimeType.trim()
+                  ? body.mimeType.split(";")[0].trim().toLowerCase()
+                  : mimeForFile(resolvedPath).split(";")[0].trim().toLowerCase();
+              item = await syncEngine.sendToPhone({
+                filePath: resolvedPath,
+                fileName,
+                mimeType,
+                title: body.title,
+                signal: requestAbort.signal,
+                onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
+              });
+            } else {
+              const textVal = typeof body.text === "string" ? body.text.trim() : "";
+              const urlVal = typeof body.url === "string" ? body.url.trim() : "";
+              if (!textVal && !urlVal) {
+                sendJson(res, 400, { error: "text, url, or localPath is required" });
+                return;
+              }
+              item = await syncEngine.sendToPhone({
+                text: textVal || undefined,
+                url: urlVal || undefined,
+                title: typeof body.title === "string" ? body.title : undefined,
+                signal: requestAbort.signal,
+              });
+            }
+
+            broadcast("outbox:updated", { item });
+            sendJson(res, 201, { ok: true, item });
+            return;
+          } finally {
+            res.off("close", onClientClose);
+          }
         }
 
         const tmpDir = path.join(config.dataDir, "tmp");
@@ -1246,6 +1368,7 @@ export function createDesktopServer({
                 fileName,
                 mimeType,
                 title: parsed.fields.title,
+                signal: requestAbort.signal,
                 onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
               });
             } else {
@@ -1265,6 +1388,7 @@ export function createDesktopServer({
                 text: textVal || undefined,
                 url: urlVal || undefined,
                 title: parsed.fields.title,
+                signal: requestAbort.signal,
               });
             }
           } else {
@@ -1297,6 +1421,7 @@ export function createDesktopServer({
               filePath: tmpPath,
               fileName,
               mimeType,
+              signal: requestAbort.signal,
               onProgress: (p) => broadcast("outbox:progress", { fileName, ...p }),
             });
           }
@@ -1305,6 +1430,7 @@ export function createDesktopServer({
           sendJson(res, 201, { ok: true, item });
           return;
         } finally {
+          res.off("close", onClientClose);
           rmSync(tmpPath, { force: true });
         }
       }

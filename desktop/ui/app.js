@@ -61,6 +61,8 @@ const state = {
   pairCountdownTimer: null,
   outboxItems: [],
   sendingFiles: false,
+  sendAbortController: null,
+  sendProgressFloor: 0,
 };
 
 const els = {
@@ -196,18 +198,25 @@ const els = {
   settingsTokenHelp: document.getElementById("settingsTokenHelp"),
   settingsDropDirInput: document.getElementById("settingsDropDirInput"),
   settingsStatusAlert: document.getElementById("settingsStatusAlert"),
+  settingsVersionBadge: document.getElementById("settingsVersionBadge"),
+  settingsUpdateHint: document.getElementById("settingsUpdateHint"),
+  checkDesktopUpdateBtn: document.getElementById("checkDesktopUpdateBtn"),
+  openDesktopReleaseLink: document.getElementById("openDesktopReleaseLink"),
   cancelSettingsBtn: document.getElementById("cancelSettingsBtn"),
   saveSettingsBtn: document.getElementById("saveSettingsBtn"),
 
   sendDialog: document.getElementById("sendDialog"),
   closeSendBtn: document.getElementById("closeSendBtn"),
+  sendComposer: document.getElementById("sendComposer"),
   sendTextInput: document.getElementById("sendTextInput"),
   sendPickFilesBtn: document.getElementById("sendPickFilesBtn"),
   sendFileInput: document.getElementById("sendFileInput"),
   sendTextBtn: document.getElementById("sendTextBtn"),
+  sendStatusAlert: document.getElementById("sendStatusAlert"),
   sendProgressBox: document.getElementById("sendProgressBox"),
   sendProgressLabel: document.getElementById("sendProgressLabel"),
   sendProgressPct: document.getElementById("sendProgressPct"),
+  sendCancelUploadBtn: document.getElementById("sendCancelUploadBtn"),
   sendProgressFill: document.getElementById("sendProgressFill"),
   refreshOutboxBtn: document.getElementById("refreshOutboxBtn"),
   sendOutboxList: document.getElementById("sendOutboxList"),
@@ -722,8 +731,13 @@ function updateSyncIndicator() {
   const s = state.syncStatus;
   const configured = isCloudConfigured();
 
-  if (state.health?.version && els.appVersionText) {
-    els.appVersionText.textContent = `v${state.health.version}`;
+  if (state.health?.version) {
+    if (els.appVersionText) {
+      els.appVersionText.textContent = `v${state.health.version}`;
+    }
+    if (els.settingsVersionBadge) {
+      els.settingsVersionBadge.textContent = `v${state.health.version}`;
+    }
   }
 
   updateSetupBanner();
@@ -1672,20 +1686,43 @@ function outboxStatusText(item) {
   return item?.status === "synced" ? "手机已取走" : "待手机取走";
 }
 
+function setSendAlert(message = "", tone = "info") {
+  if (!els.sendStatusAlert) return;
+  if (!message) {
+    els.sendStatusAlert.hidden = true;
+    els.sendStatusAlert.textContent = "";
+    return;
+  }
+  els.sendStatusAlert.dataset.tone = tone;
+  els.sendStatusAlert.textContent = message;
+  els.sendStatusAlert.hidden = false;
+}
+
 function setSendProgress(visible, label = "", percent = 0) {
   if (!visible) {
+    state.sendProgressFloor = 0;
     els.sendProgressBox.hidden = true;
     els.sendProgressFill.style.inlineSize = "0%";
     els.sendProgressPct.textContent = "0%";
+    if (els.sendCancelUploadBtn) {
+      els.sendCancelUploadBtn.hidden = true;
+    }
     return;
   }
-  const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  const pct = Math.max(
+    state.sendProgressFloor,
+    Math.min(100, Math.round(Number(percent) || 0)),
+  );
+  state.sendProgressFloor = pct;
   els.sendProgressBox.hidden = false;
   if (label) {
     els.sendProgressLabel.textContent = label;
   }
   els.sendProgressPct.textContent = `${pct}%`;
   els.sendProgressFill.style.inlineSize = `${pct}%`;
+  if (els.sendCancelUploadBtn) {
+    els.sendCancelUploadBtn.hidden = !state.sendingFiles;
+  }
 }
 
 function renderOutboxList() {
@@ -1733,6 +1770,16 @@ function renderOutboxList() {
 
     const actions = document.createElement("div");
     actions.className = "outbox-row-actions";
+
+    const copyPayload = String(item.textContent || item.url || "").trim();
+    if (copyPayload) {
+      actions.appendChild(
+        makeButton("复制", "pill-btn pill-btn--sm", async () => {
+          const ok = await copyTextToClipboard(copyPayload);
+          showToast(ok ? "已复制内容" : "复制失败");
+        }),
+      );
+    }
 
     const statusBadge = document.createElement("span");
     statusBadge.className = "outbox-status-badge";
@@ -2003,12 +2050,21 @@ async function uploadFilesToPhone(fileList) {
     return;
   }
 
+  if (!document.querySelector("dialog[open]") && !els.sendDialog.open) {
+    openSendDialog();
+  }
+
   state.sendingFiles = true;
+  state.sendAbortController = new AbortController();
   els.sendPickFilesBtn.disabled = true;
+  setSendAlert("");
   let successCount = 0;
 
   try {
     for (let i = 0; i < files.length; i += 1) {
+      if (state.sendAbortController.signal.aborted) {
+        break;
+      }
       const file = files[i];
       const fileName =
         file.name && file.name.trim()
@@ -2025,7 +2081,8 @@ async function uploadFilesToPhone(fileList) {
       }
 
       const prefix = files.length > 1 ? `(${i + 1}/${files.length}) ` : "";
-      setSendProgress(true, `正在发送 ${prefix}${fileName}`, 5);
+      state.sendProgressFloor = 0;
+      setSendProgress(true, `正在发送 ${prefix}${fileName}`, 12);
       showToast(`正在发送 ${prefix}${fileName} 到手机…`);
 
       const qs = new URLSearchParams({
@@ -2035,6 +2092,7 @@ async function uploadFilesToPhone(fileList) {
       const res = await fetch(`/api/local/send-to-phone?${qs.toString()}`, {
         method: "POST",
         body: file,
+        signal: state.sendAbortController.signal,
       });
       let json = null;
       try {
@@ -2051,18 +2109,30 @@ async function uploadFilesToPhone(fileList) {
     }
 
     if (successCount > 0) {
-      showToast(
+      const msg =
         successCount === 1
           ? "已发送到手机，等待手机端取走"
-          : `已发送 ${successCount} 个文件到手机`,
-      );
+          : `已发送 ${successCount} 个文件到手机`;
+      showToast(msg);
+      setSendAlert(msg, "success");
       await loadOutbox().catch(() => {});
     }
   } catch (err) {
-    showToast(err?.message || "发送到手机失败");
+    if (err?.name === "AbortError") {
+      showToast("已取消发送");
+      setSendAlert("已取消当前发送任务", "warning");
+    } else {
+      const msg = err?.message || "发送到手机失败";
+      showToast(msg);
+      setSendAlert(msg, "danger");
+    }
   } finally {
     state.sendingFiles = false;
+    state.sendAbortController = null;
     els.sendPickFilesBtn.disabled = false;
+    if (els.sendCancelUploadBtn) {
+      els.sendCancelUploadBtn.hidden = true;
+    }
     setTimeout(() => {
       if (!state.sendingFiles) {
         setSendProgress(false);
@@ -2072,6 +2142,7 @@ async function uploadFilesToPhone(fileList) {
 }
 
 function openSendDialog() {
+  setSendAlert("");
   els.sendDialog.showModal();
   void loadOutbox().catch((err) => showToast(err?.message || "加载发件箱失败"));
 }
@@ -2507,10 +2578,17 @@ function bindEvents() {
   // Send-to-phone dialog
   enableClosedByFallback(els.sendDialog);
   els.closeSendBtn.addEventListener("click", () => els.sendDialog.close());
+  els.sendDialog.addEventListener("close", () => {
+    els.sendComposer?.classList.remove("is-dragover");
+  });
+  els.sendCancelUploadBtn?.addEventListener("click", () => {
+    state.sendAbortController?.abort();
+  });
   els.refreshOutboxBtn.addEventListener("click", () => {
     void loadOutbox().catch((err) => showToast(err?.message || "刷新发件箱失败"));
   });
   els.sendTextBtn.addEventListener("click", async () => {
+    setSendAlert("");
     els.sendTextBtn.disabled = true;
     try {
       const sent = await sendTextOrLinkToPhone(els.sendTextInput.value);
@@ -2518,7 +2596,9 @@ function bindEvents() {
         els.sendTextInput.value = "";
       }
     } catch (err) {
-      showToast(err?.message || "发送失败");
+      const msg = err?.message || "发送失败";
+      showToast(msg);
+      setSendAlert(msg, "danger");
     } finally {
       els.sendTextBtn.disabled = false;
     }
@@ -2540,19 +2620,60 @@ function bindEvents() {
     }
   });
 
-  // Whole-window drag-and-drop -> send to phone
+  // Whole-window + Send-dialog drag-and-drop -> send to phone
   let dragDepth = 0;
+  let sendDragDepth = 0;
   const hasDragFiles = (evt) =>
     Array.from(evt.dataTransfer?.types || []).includes("Files");
 
+  els.sendDialog.addEventListener("dragenter", (evt) => {
+    if (!hasDragFiles(evt)) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    sendDragDepth += 1;
+    els.sendComposer?.classList.add("is-dragover");
+  });
+  els.sendDialog.addEventListener("dragover", (evt) => {
+    if (!hasDragFiles(evt)) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    if (evt.dataTransfer) {
+      evt.dataTransfer.dropEffect = "copy";
+    }
+    els.sendComposer?.classList.add("is-dragover");
+  });
+  els.sendDialog.addEventListener("dragleave", (evt) => {
+    if (!hasDragFiles(evt) && sendDragDepth === 0) return;
+    evt.stopPropagation();
+    sendDragDepth = Math.max(0, sendDragDepth - 1);
+    if (sendDragDepth === 0) {
+      els.sendComposer?.classList.remove("is-dragover");
+    }
+  });
+  els.sendDialog.addEventListener("drop", (evt) => {
+    if (!hasDragFiles(evt)) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    sendDragDepth = 0;
+    els.sendComposer?.classList.remove("is-dragover");
+    const files = Array.from(evt.dataTransfer?.files || []);
+    if (files.length > 0) {
+      void uploadFilesToPhone(files);
+    }
+  });
+
   window.addEventListener("dragenter", (evt) => {
     if (!hasDragFiles(evt)) return;
+    const openDialog = document.querySelector("dialog[open]");
+    if (openDialog) return;
     evt.preventDefault();
     dragDepth += 1;
     els.dropOverlay.hidden = false;
   });
   window.addEventListener("dragover", (evt) => {
     if (!hasDragFiles(evt)) return;
+    const openDialog = document.querySelector("dialog[open]");
+    if (openDialog) return;
     evt.preventDefault();
     if (evt.dataTransfer) {
       evt.dataTransfer.dropEffect = "copy";
@@ -2567,6 +2688,8 @@ function bindEvents() {
   });
   window.addEventListener("drop", (evt) => {
     if (!hasDragFiles(evt)) return;
+    const openDialog = document.querySelector("dialog[open]");
+    if (openDialog) return;
     evt.preventDefault();
     dragDepth = 0;
     els.dropOverlay.hidden = true;
@@ -2575,19 +2698,31 @@ function bindEvents() {
       void uploadFilesToPhone(files);
     }
   });
+  const resetDragOverlays = () => {
+    dragDepth = 0;
+    sendDragDepth = 0;
+    els.dropOverlay.hidden = true;
+    els.sendComposer?.classList.remove("is-dragover");
+  };
+  window.addEventListener("dragend", resetDragOverlays);
+  window.addEventListener("blur", resetDragOverlays);
+
+  // Fallback warning if running inside an older Tauri binary with dragDropEnabled=true
+  if (typeof window.__TAURI__?.event?.listen === "function") {
+    void window.__TAURI__.event
+      .listen("tauri://drag-drop", () => {
+        const msg =
+          "当前桌面端安装包未开启拖拽直传，请先更新桌面端新版或点击「选择文件」上传";
+        showToast(msg);
+        if (els.sendDialog.open) {
+          setSendAlert(msg, "warning");
+        }
+      })
+      .catch(() => {});
+  }
 
   // Global Ctrl+V paste -> send image/file or text directly to phone
   document.addEventListener("paste", (evt) => {
-    const active = document.activeElement;
-    const tag = active?.tagName?.toLowerCase();
-    if (
-      tag === "input" ||
-      tag === "textarea" ||
-      tag === "select" ||
-      active?.isContentEditable
-    ) {
-      return;
-    }
     const openDialog = document.querySelector("dialog[open]");
     if (openDialog && openDialog !== els.sendDialog) {
       return;
@@ -2611,6 +2746,17 @@ function bindEvents() {
     if (pastedFiles.length > 0) {
       evt.preventDefault();
       void uploadFilesToPhone(pastedFiles);
+      return;
+    }
+
+    const active = document.activeElement;
+    const tag = active?.tagName?.toLowerCase();
+    if (
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      active?.isContentEditable
+    ) {
       return;
     }
 
@@ -2654,6 +2800,47 @@ function bindEvents() {
   enableClosedByFallback(els.settingsDialog);
   els.closeSettingsBtn.addEventListener("click", () => els.settingsDialog.close());
   els.cancelSettingsBtn.addEventListener("click", () => els.settingsDialog.close());
+  els.checkDesktopUpdateBtn?.addEventListener("click", async () => {
+    els.checkDesktopUpdateBtn.disabled = true;
+    if (els.openDesktopReleaseLink) {
+      els.openDesktopReleaseLink.hidden = true;
+    }
+    if (els.settingsUpdateHint) {
+      els.settingsUpdateHint.textContent = "正在检查 GitHub 最新版本…";
+    }
+    try {
+      const data = await apiJson("/api/local/check-update");
+      if (!data.ok) {
+        if (els.settingsUpdateHint) {
+          els.settingsUpdateHint.textContent = data.error || "检查更新失败，请确认网络畅通";
+        }
+        return;
+      }
+      if (data.hasUpdate) {
+        if (els.settingsUpdateHint) {
+          els.settingsUpdateHint.textContent = `发现新版 v${data.latestVersion}（当前 v${data.currentVersion}）`;
+        }
+        if (els.openDesktopReleaseLink) {
+          els.openDesktopReleaseLink.href =
+            data.installerUrl || data.releaseUrl || "https://github.com/Daryl-J/phone-pc-drop/releases/latest";
+          els.openDesktopReleaseLink.textContent = data.installerUrl ? "下载新版安装包" : "前往发布页";
+          els.openDesktopReleaseLink.hidden = false;
+        }
+        showToast(`发现桌面端新版 v${data.latestVersion}`);
+      } else {
+        if (els.settingsUpdateHint) {
+          els.settingsUpdateHint.textContent = `当前已是最新版本 v${data.currentVersion}`;
+        }
+        showToast(`当前已是最新版本 v${data.currentVersion}`);
+      }
+    } catch (err) {
+      if (els.settingsUpdateHint) {
+        els.settingsUpdateHint.textContent = err?.message || "检查更新失败";
+      }
+    } finally {
+      els.checkDesktopUpdateBtn.disabled = false;
+    }
+  });
   els.settingsToggleTokenBtn.addEventListener("click", () => {
     const isHidden = els.settingsApiTokenInput.type === "password";
     els.settingsApiTokenInput.type = isHidden ? "text" : "password";

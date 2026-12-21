@@ -1014,3 +1014,94 @@ test("POST /api/local/send-to-phone (JSON, streamed binary, streamed multipart, 
     await h.cleanup();
   }
 });
+
+test("GET /api/local/check-update reports newer release, up-to-date status, and offline fallback gracefully", async () => {
+  let nextMode = "newer";
+  const h = createTestHarness({
+    fetchImpl: async (url) => {
+      assert.match(String(url), /api\.github\.com\/repos\/Daryl-J\/phone-pc-drop\/releases\/latest/);
+      if (nextMode === "newer") {
+        return new Response(
+          JSON.stringify({
+            tag_name: "v9.9.0",
+            html_url: "https://github.com/Daryl-J/phone-pc-drop/releases/tag/v9.9.0",
+            assets: [
+              {
+                name: "Desktop.Drop_9.9.0_x64-setup.exe",
+                browser_download_url:
+                  "https://github.com/Daryl-J/phone-pc-drop/releases/download/v9.9.0/Desktop.Drop_9.9.0_x64-setup.exe",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (nextMode === "same") {
+        return new Response(
+          JSON.stringify({
+            tag_name: "v1.0.0",
+            html_url: "https://github.com/Daryl-J/phone-pc-drop/releases/tag/v1.0.0",
+            assets: [],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      throw new Error("Network down");
+    },
+  });
+
+  try {
+    const baseUrl = await h.start();
+
+    const newerRes = await fetch(`${baseUrl}/api/local/check-update`);
+    assert.equal(newerRes.status, 200);
+    const newerJson = await newerRes.json();
+    assert.equal(newerJson.ok, true);
+    assert.equal(newerJson.hasUpdate, true);
+    assert.equal(newerJson.latestVersion, "9.9.0");
+    assert.match(newerJson.installerUrl, /Desktop\.Drop_9\.9\.0_x64-setup\.exe$/);
+
+    nextMode = "same";
+    const sameRes = await fetch(`${baseUrl}/api/local/check-update`);
+    assert.equal(sameRes.status, 200);
+    const sameJson = await sameRes.json();
+    assert.equal(sameJson.ok, true);
+    assert.equal(sameJson.hasUpdate, false);
+
+    nextMode = "fail";
+    const failRes = await fetch(`${baseUrl}/api/local/check-update`);
+    assert.equal(failRes.status, 200);
+    const failJson = await failRes.json();
+    assert.equal(failJson.ok, false);
+    assert.match(failJson.error, /Network down/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("Desktop UI drag-drop config, modal composer dropzone, and valid light-dark() CSS tokens are intact", () => {
+  const tauriConf = JSON.parse(
+    readFileSync(path.resolve(import.meta.dirname, "../src-tauri/tauri.conf.json"), "utf8"),
+  );
+  assert.equal(tauriConf.app.windows[0].dragDropEnabled, false);
+
+  const desktopHtml = readFileSync(
+    path.resolve(import.meta.dirname, "../desktop/ui/index.html"),
+    "utf8",
+  );
+  assert.match(desktopHtml, /id="sendComposer"/);
+  assert.match(desktopHtml, /id="sendCancelUploadBtn"/);
+  assert.match(desktopHtml, /id="checkDesktopUpdateBtn"/);
+
+  for (const cssRel of ["../desktop/ui/styles.css", "../public/styles.css"]) {
+    const css = readFileSync(path.resolve(import.meta.dirname, cssRel), "utf8");
+    const lightDarkCalls = css.match(/light-dark\([^)]*\)/g) || [];
+    for (const call of lightDarkCalls) {
+      assert.doesNotMatch(
+        call,
+        /\d+px/,
+        `${cssRel} must only pass <color> values to light-dark(), found: ${call}`,
+      );
+    }
+  }
+});

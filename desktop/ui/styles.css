@@ -87,22 +87,14 @@
   --radius-control: 10px;
   --radius-inner: 10px;
   --radius-pill: 999px;
-  --shadow-card: light-dark(
-    0 2px 10px rgba(28, 27, 24, 0.04),
-    0 2px 12px rgba(0, 0, 0, 0.24)
-  );
-  --shadow-card-hover: light-dark(
-    0 10px 26px rgba(28, 27, 24, 0.08),
-    0 12px 28px rgba(0, 0, 0, 0.36)
-  );
-  --shadow-hero: light-dark(
-    0 14px 32px rgba(200, 75, 49, 0.18),
-    0 14px 32px rgba(0, 0, 0, 0.36)
-  );
-  --shadow-dialog: light-dark(
-    0 22px 50px rgba(28, 27, 24, 0.16),
-    0 24px 56px rgba(0, 0, 0, 0.55)
-  );
+  --shadow-color-card: light-dark(rgba(28, 27, 24, 0.04), rgba(0, 0, 0, 0.24));
+  --shadow-color-hover: light-dark(rgba(28, 27, 24, 0.08), rgba(0, 0, 0, 0.36));
+  --shadow-color-hero: light-dark(rgba(200, 75, 49, 0.18), rgba(0, 0, 0, 0.36));
+  --shadow-color-dialog: light-dark(rgba(28, 27, 24, 0.16), rgba(0, 0, 0, 0.55));
+  --shadow-card: 0 2px 10px var(--shadow-color-card);
+  --shadow-card-hover: 0 10px 26px var(--shadow-color-hover);
+  --shadow-hero: 0 14px 32px var(--shadow-color-hero);
+  --shadow-dialog: 0 22px 50px var(--shadow-color-dialog);
   --backdrop-color: light-dark(rgba(28, 27, 24, 0.36), rgba(0, 0, 0, 0.62));
 
   /* Motion */
@@ -2175,6 +2167,21 @@ dialog.settings-dialog {
   color: var(--text-muted);
 }
 
+.settings-update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-update-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .inline-banner {
   inline-size: 100%;
   padding: 10px 12px;
@@ -2223,9 +2230,48 @@ dialog.send-dialog {
 }
 
 .send-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 10px;
+  margin: -10px;
+  border-radius: var(--radius-control);
+  border: 2px dashed transparent;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.send-composer.is-dragover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.send-drop-cue {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: calc(var(--radius-control) - 2px);
+  background-color: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  align-items: center;
+  justify-content: center;
+}
+
+.send-composer.is-dragover .send-drop-cue {
+  display: flex;
+}
+
+.send-drop-cue-pill {
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent);
+  color: #FFFFFF;
+  font-size: 0.93rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-card);
 }
 
 .send-textarea {
@@ -2298,6 +2344,13 @@ dialog.send-dialog {
 
 .send-progress-pct {
   color: var(--accent);
+  flex-shrink: 0;
+}
+
+.send-progress-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex-shrink: 0;
 }
 

@@ -23,6 +23,8 @@ import {
 const MAX_DIRECT_BYTES = 15 * 1024 * 1024; // 15 MiB (15728640)
 const MAX_UPLOAD_BYTES = 262144000; // 250 MB (250 * 1024 * 1024)
 const UPLOAD_CHUNK_SIZE = 8 * 1024 * 1024; // 8 MiB (8388608)
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+const DEFAULT_TRANSFER_TIMEOUT_MS = 60_000;
 
 const MIME_BY_EXT = {
   ".jpg": "image/jpeg",
@@ -34,6 +36,7 @@ const MIME_BY_EXT = {
   ".avif": "image/avif",
   ".heic": "image/heic",
   ".heif": "image/heif",
+  ".svg": "image/svg+xml",
   ".mp4": "video/mp4",
   ".m4v": "video/mp4",
   ".mov": "video/quicktime",
@@ -45,9 +48,29 @@ const MIME_BY_EXT = {
   ".m4a": "audio/mp4",
   ".pdf": "application/pdf",
   ".zip": "application/zip",
+  ".7z": "application/x-7z-compressed",
+  ".rar": "application/vnd.rar",
+  ".tar": "application/x-tar",
+  ".gz": "application/gzip",
   ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".markdown": "text/markdown",
+  ".log": "text/plain",
   ".json": "application/json",
   ".csv": "text/csv",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".xml": "application/xml",
+  ".yaml": "application/yaml",
+  ".yml": "application/yaml",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".epub": "application/epub+zip",
+  ".apk": "application/vnd.android.package-archive",
 };
 
 function mimeFromFilename(filename) {
@@ -267,11 +290,56 @@ export function createSyncEngine({
   onItemSynced,
   onStatusChange,
   fetchImpl,
+  requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  transferTimeoutMs = DEFAULT_TRANSFER_TIMEOUT_MS,
 }) {
   const fetchFn = fetchImpl || globalThis.fetch;
   let running = false;
   let polling = false;
   let pollTimer = null;
+
+  async function fetchWithTimeout(url, init = {}, timeoutMs = requestTimeoutMs) {
+    const callerSignal = init?.signal;
+    if (callerSignal?.aborted) {
+      throw createHttpError("操作已取消", 499);
+    }
+
+    const effectiveTimeout =
+      Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 0;
+    const controller = new AbortController();
+    let timedOut = false;
+
+    const onCallerAbort = () => controller.abort();
+    callerSignal?.addEventListener?.("abort", onCallerAbort, { once: true });
+
+    let timer = null;
+    if (effectiveTimeout > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, effectiveTimeout);
+      timer.unref?.();
+    }
+
+    try {
+      return await fetchFn(url, { ...init, signal: controller.signal });
+    } catch (err) {
+      if (timedOut) {
+        throw createHttpError("请求云端超时，请检查网络连接或代理设置", 504);
+      }
+      if (callerSignal?.aborted) {
+        const abortErr = createHttpError("操作已取消", 499);
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      throw err;
+    } finally {
+      if (timer !== null) {
+        clearTimeout(timer);
+      }
+      callerSignal?.removeEventListener?.("abort", onCallerAbort);
+    }
+  }
 
   const status = {
     running: false,
@@ -307,12 +375,13 @@ export function createSyncEngine({
   }
 
   async function ackCloudItem(apiUrl, id) {
-    const res = await fetchFn(
+    const res = await fetchWithTimeout(
       `${apiUrl}/api/items/${encodeURIComponent(id)}/ack`,
       {
         method: "POST",
         headers: authHeaders(),
       },
+      requestTimeoutMs,
     );
     if (!res.ok) {
       throw new Error(`ACK failed for ${id}: HTTP ${res.status}`);
@@ -342,9 +411,10 @@ export function createSyncEngine({
           throw new Error(`Missing expected SHA-256 for chunk ${chunk.index}`);
         }
 
-        const chunkRes = await fetchFn(
+        const chunkRes = await fetchWithTimeout(
           `${apiUrl}/api/items/${encodeURIComponent(item.id)}/chunks/${chunk.index}`,
           { headers: authHeaders() },
+          transferTimeoutMs,
         );
         if (!chunkRes.ok) {
           throw new Error(
@@ -407,9 +477,10 @@ export function createSyncEngine({
   }
 
   async function downloadCover(apiUrl, item) {
-    const res = await fetchFn(
+    const res = await fetchWithTimeout(
       `${apiUrl}/api/items/${encodeURIComponent(item.id)}/cover`,
       { headers: authHeaders() },
+      transferTimeoutMs,
     );
     if (!res.ok) {
       throw new Error(`Cover download failed for ${item.id}: HTTP ${res.status}`);
@@ -462,9 +533,11 @@ export function createSyncEngine({
         tmpDir,
       ]);
 
-      const queueRes = await fetchFn(`${apiUrl}/api/queue?direction=phone_to_pc`, {
-        headers: authHeaders(),
-      });
+      const queueRes = await fetchWithTimeout(
+        `${apiUrl}/api/queue?direction=phone_to_pc`,
+        { headers: authHeaders() },
+        requestTimeoutMs,
+      );
       if (!queueRes.ok) {
         throw new Error(`Queue fetch failed: HTTP ${queueRes.status}`);
       }
@@ -729,31 +802,41 @@ export function createSyncEngine({
             totalChunks: 1,
             uploadedBytes: 0,
             totalBytes,
-            percent: 0,
+            percent: 15,
           });
         }
-        const form = new FormData();
-        form.append("direction", "pc_to_phone");
-        form.append("kind", kind);
-        if (typeof title === "string" && title.trim()) {
-          form.append("title", title.trim());
-        }
-        form.append(
-          "file",
-          new Blob([directBuf], { type: resolvedMime }),
-          resolvedName,
-        );
 
-        const res = await fetchFn(`${apiUrl}/api/items`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${apiToken}` },
-          body: form,
-          signal,
-        });
-        if (!res.ok) {
-          throw await parseErrorResponse(res, "发送文件失败");
-        }
-        const json = await res.json();
+        const json = await retryOperation(
+          async () => {
+            const form = new FormData();
+            form.append("direction", "pc_to_phone");
+            form.append("kind", kind);
+            if (typeof title === "string" && title.trim()) {
+              form.append("title", title.trim());
+            }
+            form.append(
+              "file",
+              new Blob([directBuf], { type: resolvedMime }),
+              resolvedName,
+            );
+
+            const res = await fetchWithTimeout(
+              `${apiUrl}/api/items`,
+              {
+                method: "POST",
+                headers: { authorization: `Bearer ${apiToken}` },
+                body: form,
+                signal,
+              },
+              transferTimeoutMs,
+            );
+            if (!res.ok) {
+              throw await parseErrorResponse(res, "发送文件失败");
+            }
+            return await res.json();
+          },
+          { maxRetries, retryDelayMs, signal },
+        );
         if (typeof onProgress === "function") {
           onProgress({
             phase: "complete",
@@ -780,15 +863,19 @@ export function createSyncEngine({
         initBody.title = title.trim();
       }
 
-      const initRes = await fetchFn(`${apiUrl}/api/items`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${apiToken}`,
-          "content-type": "application/json",
+      const initRes = await fetchWithTimeout(
+        `${apiUrl}/api/items`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${apiToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(initBody),
+          signal,
         },
-        body: JSON.stringify(initBody),
-        signal,
-      });
+        requestTimeoutMs,
+      );
       if (!initRes.ok) {
         throw await parseErrorResponse(initRes, "初始化分片上传失败");
       }
@@ -847,7 +934,7 @@ export function createSyncEngine({
 
           await retryOperation(
             async () => {
-              const putRes = await fetchFn(
+              const putRes = await fetchWithTimeout(
                 `${apiUrl}/api/items/${encodeURIComponent(itemId)}/chunks/${i}`,
                 {
                   method: "PUT",
@@ -859,6 +946,7 @@ export function createSyncEngine({
                   body: chunkBuf,
                   signal,
                 },
+                transferTimeoutMs,
               );
               if (!putRes.ok) {
                 throw await parseErrorResponse(
@@ -883,13 +971,14 @@ export function createSyncEngine({
 
       const completedItem = await retryOperation(
         async () => {
-          const completeRes = await fetchFn(
+          const completeRes = await fetchWithTimeout(
             `${apiUrl}/api/items/${encodeURIComponent(itemId)}/complete`,
             {
               method: "POST",
               headers: { authorization: `Bearer ${apiToken}` },
               signal,
             },
+            requestTimeoutMs,
           );
           if (!completeRes.ok) {
             throw await parseErrorResponse(completeRes, "完成分片合并失败");
@@ -922,15 +1011,19 @@ export function createSyncEngine({
       jsonBody.title = title.trim();
     }
 
-    const res = await fetchFn(`${apiUrl}/api/items`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${apiToken}`,
-        "content-type": "application/json",
+    const res = await fetchWithTimeout(
+      `${apiUrl}/api/items`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(jsonBody),
+        signal,
       },
-      body: JSON.stringify(jsonBody),
-      signal,
-    });
+      requestTimeoutMs,
+    );
     if (!res.ok) {
       throw await parseErrorResponse(res, "发送文字/链接失败");
     }
@@ -947,10 +1040,14 @@ export function createSyncEngine({
     if (!apiUrl || !apiToken) {
       return [];
     }
-    const res = await fetchFn(`${apiUrl}/api/recent?direction=pc_to_phone`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${apiToken}` },
-    });
+    const res = await fetchWithTimeout(
+      `${apiUrl}/api/recent?direction=pc_to_phone`,
+      {
+        method: "GET",
+        headers: { authorization: `Bearer ${apiToken}` },
+      },
+      requestTimeoutMs,
+    );
     if (!res.ok) {
       throw await parseErrorResponse(res, "获取发件箱失败");
     }
@@ -972,12 +1069,13 @@ export function createSyncEngine({
     if (!apiUrl || !apiToken) {
       throw createHttpError("尚未配置云端服务地址或访问口令", 400);
     }
-    const res = await fetchFn(
+    const res = await fetchWithTimeout(
       `${apiUrl}/api/items/${encodeURIComponent(cleanId)}`,
       {
         method: "DELETE",
         headers: { authorization: `Bearer ${apiToken}` },
       },
+      requestTimeoutMs,
     );
     if (!res.ok) {
       throw await parseErrorResponse(res, "撤回条目失败");
